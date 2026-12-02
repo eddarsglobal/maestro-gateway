@@ -1,14 +1,14 @@
 {
-  "distribution": "AGENTIQUE AI V1.0.0",
+  "distribution": "AGENTIQUE AI V1.1.0",
   "master_repository": "eddarsglobal/AGENTIQUE-AI",
   "master_repository_id": 1475905692,
-  "master_commit": "f28d48251cc1a695f2d01fc9e2c4efd78c6556eb",
+  "master_commit": "167b667073d825695f889a9fb51a3de57e30ac21",
   "master_write": "PROHIBITED",
   "consuming_repository": "eddarsglobal/maestro-gateway",
   "branch": "governance/agentique-ai-20261202",
-  "authority": "Owner directive 2026-12-02",
+  "authority": "Owner directive 2026-12-02; standing authority for routine verified compatible updates",
   "spec_blob_sha1": {
-    "AI_SPEC.md": "dab323e28c0b0d6d4d80cfdfb88cbc79dd4a923b",
+    "AI_SPEC.md": "15e1fdb9b3c77091930c7899f29ca0668489c632",
     "AI_CODING.md": "4e63d9b0a4720424872a89f19dd1cd3034e9018f",
     "AI_REASONING.md": "7932d66e253483521eb541e91401dcdf03d5f41c",
     "AI_OPTIMIZATION.md": "f54f9db7279fb7a2c8bd060bfbd002f7c0ba9bcb",
@@ -16,5 +16,19 @@
   },
   "project_governance": "eddarsglobal/maestro",
   "host_activation": "NOT_VERIFIED",
-  "production": "NOT_AUTHORIZED"
+  "production": "NOT_AUTHORIZED",
+  "official_template_blob_sha1": {
+    "AGENTS.md": "0e28bfbce8db20bec0d4edc80d5f5331ecf13925",
+    "PROJECT.md": "5144196f0489a9afded5dc3254683e8d99dffa1a"
+  },
+  "update_journal_blob_sha1": "d309a999ce6c85024882cce1a10d2849f28543db",
+  "previous_master_commit": "f28d48251cc1a695f2d01fc9e2c4efd78c6556eb",
+  "web_migration_status": "UPDATE-0001 verified scope on governance branch; local activation pending",
+  "web_applied_update_ids": [
+    "UPDATE-0001"
+  ],
+  "local_applied_update_ids": [],
+  "pending_local_update_ids": [
+    "UPDATE-0001"
+  ]
 }
