@@ -50,10 +50,15 @@ from .git_staging import (
 from .mission import GovernedDirectMissionRunner
 from .request_journal import RequestReplayBlocked
 from .mission_control import MissionControl, MissionConflictError, MissionCancelledError
+from .native_admission import NativeAdmissionBarrier, ForegroundAdmissionBusy
+from .cross_process_foreground import CrossProcessForegroundAdmission
+from .gateway_owner_lease import GatewayOwnerLease, OwnerBlocked
 from .software_artifact_verifier import (
     VerifiedSoftwareArtifacts, ArtifactVerificationError,
 )
 from .provider_inventory import discover_runtime_inventory
+from .plugin_catalog import read_plugin_catalog
+from .plugin_declarations import register_declaration, remove_declaration
 from .autonomous_qualification import (AutonomousQualificationService,
     execute_local_probe, model_version, update_model_versions,
     probe_evidence, LANGUAGES)
@@ -67,6 +72,102 @@ from .workspace import WorkspaceRegistry
 
 
 SERVER_NAME = "MAESTRO-Local-Gateway"
+
+# Optional first-run local model bootstrap. Discovery and model registrations
+# remain under MaestroCoreBridge; the recommendation NEVER constrains user choice.
+class _OptionalLocalModelBootstrap:
+    RECOMMENDED = "qwen3.5:2b-q4_K_M"
+    OLLAMA = "http://127.0.0.1:11434"
+    _MODEL_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}(?::[A-Za-z0-9][A-Za-z0-9._-]{0,69})?"
+
+    def __init__(self, core):
+        self._core = core
+        self._lock = threading.Lock()
+        self._state = {"state": "idle", "model": None, "progress": None,
+                       "detail": "", "error": None}
+
+    @classmethod
+    def validate_model(cls, name):
+        import re
+        if (not isinstance(name, str) or len(name)>170 or
+            re.fullmatch(cls._MODEL_PATTERN, name, flags=re.ASCII) is None or
+            any(segment in ('', '.', '..') for segment in name.split(':',1)[0].split('/'))):
+            raise ValueError("Invalid local Ollama model identifier")
+        return name
+
+    @classmethod
+    def installed(cls, name):
+        from urllib.request import urlopen
+        with urlopen(cls.OLLAMA + "/api/tags", timeout=5) as response:
+            data=json.load(response)
+        return any(item.get('name')==name or item.get('model')==name
+                   for item in data.get('models',[]) if isinstance(item,dict))
+
+    def snapshot(self):
+        with self._lock:
+            state=dict(self._state)
+        if state['state']=='downloading':
+            return state
+        try:
+            # Runtime health is observational only, never required to boot Core.
+            self.installed(self.RECOMMENDED)
+        except (OSError,ValueError,TypeError):
+            return {"state":"runtime_unavailable","model":state['model'],
+                    "progress":None,"detail":"Local Ollama unavailable","error":None}
+        if state['state']=='failed':
+            return state
+        return state
+
+    def request_download(self, name):
+        name=self.validate_model(name)
+        if self.installed(name):
+            self._core.ensure_runtime_resources(force=True)
+            return {"state":"installed","model":name,"progress":100,
+                    "detail":"Already available","error":None}
+        # Different user-selected models have different disk requirements.
+        # Ask the local runtime to enforce the actual model's storage limits.
+        with self._lock:
+            if self._state['state']=='downloading':
+                return dict(self._state)
+            self._state={"state":"downloading","model":name,"progress":0,
+                         "detail":"Starting local download","error":None}
+        threading.Thread(target=self._pull,args=(name,),daemon=True,
+                         name='MAESTRO-UserApprovedLocalModelPull').start()
+        return self.snapshot()
+
+    def _pull(self,name):
+        from urllib.request import Request,urlopen
+        try:
+            req=Request(self.OLLAMA+'/api/pull',
+                        data=json.dumps({"name":name,"stream":True}).encode('utf-8'),
+                        headers={'Content-Type':'application/json'},method='POST')
+            with urlopen(req,timeout=120) as response:
+                for line in response:
+                    if len(line)>65536:raise RuntimeError('Oversized local progress event')
+                    event=json.loads(line)
+                    if not isinstance(event,dict):raise RuntimeError('Invalid local progress event')
+                    if event.get('error'):raise RuntimeError(str(event['error'])[:240])
+                    total,done=event.get('total'),event.get('completed')
+                    pct=None
+                    if (isinstance(total,int) and not isinstance(total,bool) and
+                        isinstance(done,int) and not isinstance(done,bool) and
+                        0<=done<=total and total>0):
+                        pct=round(done*100/total,1)
+                    with self._lock:
+                        self._state['detail']=str(event.get('status','Downloading'))[:150]
+                        if pct is not None:self._state['progress']=pct
+            if not self.installed(name):
+                raise RuntimeError('Download ended without a verified installed model')
+            # Existing provider-neutral discovery updates Core; do NOT register ad hoc.
+            self._core.ensure_runtime_resources(force=True)
+            with self._lock:
+                self._state={"state":"installed","model":name,"progress":100,
+                             "detail":"Detected by Core","error":None}
+        except Exception as exc:
+            with self._lock:
+                self._state={"state":"failed","model":name,"progress":None,
+                             "detail":"Local download failed",
+                             "error":type(exc).__name__+': '+str(exc)[:180]}
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
 
@@ -142,7 +243,11 @@ def choose_native_path(kind: str) -> str | None:
 
 
 class GatewayHTTPServer(ThreadingHTTPServer):
-    daemon_threads = True
+    # Ownership must outlive every request thread that can publish durable state.
+    # A daemon thread could outlive server_close() and write AFTER the owner
+    # lease is released. Never claim safety if an active request has not exited.
+    daemon_threads = False
+    block_on_close = True
     allow_reuse_address = True
 
     def __init__(
@@ -152,7 +257,12 @@ class GatewayHTTPServer(ThreadingHTTPServer):
         *,
         config: GatewayConfig,
         core: MaestroCoreBridge,
+        owner_lease: GatewayOwnerLease,
     ):
+        # An unowned server must never initialize any durable user journal.
+        if not isinstance(owner_lease, GatewayOwnerLease) or owner_lease.fd is None:
+            raise OwnerBlocked("Gateway server requires a held process owner lease")
+        self._owner_lease = owner_lease
         super().__init__(
             server_address,
             handler_class,
@@ -174,6 +284,14 @@ class GatewayHTTPServer(ThreadingHTTPServer):
             ConversationStore(
                 user_root / "conversations"
             )
+        )
+
+        # Read language benchmark evidence synchronously before accepting a
+        # first mission. It is local, digest-bound metadata only: no model is
+        # started, selected, downloaded, or contacted by this read.
+        from .language_benchmark_evidence import load_language_benchmark_evidence
+        load_language_benchmark_evidence(
+            Path.home() / ".maestro" / "runtime" / "language_benchmark_evidence.json"
         )
 
         # Read metrics before prompts; routing hot path uses only cached evidence.
@@ -212,6 +330,12 @@ class GatewayHTTPServer(ThreadingHTTPServer):
         )
 
         self.mission_control = MissionControl(user_root / "mission-controls")
+        # P0.4.3b2c: native admission is atomic within this Gateway process.
+        # No provider-quiescence proof exists; autonomous inference remains BLOCKED.
+        self.model_admission = CrossProcessForegroundAdmission(
+            lock_root=Path.home() / ".maestro" / "runtime" / "admission-p043b2g",
+            adapter_cancellation_verified=False,
+        )
         # V8: automatic, idle-only and local-only qualification. An idle worker
         # never boots Core, installs a model, or bypasses the authorized registry.
         def approved_candidates():
@@ -241,7 +365,8 @@ class GatewayHTTPServer(ThreadingHTTPServer):
             state_path=user_root / 'model-qualifications' / 'v8.json',
             idle_seconds=float(os.getenv('MAESTRO_PROBE_IDLE_SECONDS', '90')),
             probe_timeout=float(os.getenv('MAESTRO_PROBE_TIMEOUT_SECONDS', '25')),
-            enabled=os.getenv('MAESTRO_AUTO_QUALIFICATION', '1') != '0')
+            enabled=False,  # C18-S1C: no multi-model background qualification
+            admission=self.model_admission)
         self.autonomous_qualification.start()
         self.capabilities = CapabilityRegistry()
 
@@ -254,14 +379,22 @@ class GatewayHTTPServer(ThreadingHTTPServer):
             )
         )
 
+        self.local_model_bootstrap = _OptionalLocalModelBootstrap(self.core)
+
         self.session_token = (
             secrets.token_urlsafe(32)
         )
 
     def server_close(self) -> None:
-        # Stop background probes when Gateway exits; never leave them running.
+        # Refuse to relinquish ownership unless all services and request threads
+        # have stopped cleanly. On failure, the lock stays held until process exit.
+        self.model_admission.shutdown()
         self.autonomous_qualification.shutdown()
         super().server_close()
+        owned = getattr(self, "_owner_lease", None)
+        if owned is not None:
+            self._owner_lease = None
+            owned.__exit__(None, None, None)
 
 
 
@@ -1064,6 +1197,26 @@ class GatewayHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/models/install":
+            if not self._require_session():return
+            self._send_json(HTTPStatus.OK,self.server.local_model_bootstrap.snapshot())
+            return
+
+        if path == "/plugins":
+            if not self._require_session():
+                return
+            try:
+                payload = read_plugin_catalog(self.server.config.runtime_dir)
+            except (ValueError, OSError, PermissionError):
+                # No manifest paths, credentials or raw exception strings in HTTP.
+                self._send_json(HTTPStatus.CONFLICT, {
+                    "error": "plugin_catalog_invalid",
+                    "message": "Private local plugin catalogue is unavailable or invalid",
+                })
+                return
+            self._send_json(HTTPStatus.OK, payload)
+            return
+
         if path == "/models":
             inventory = self.server.core.runtime_inventory()
             resources = [
@@ -1077,6 +1230,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 "sources": len([row for row in inventory if row.get("selection_enabled")]),
                 "primary": self.server.core.primary_intelligence.snapshot(),
                 "autonomous_qualification": self.server.autonomous_qualification.status(),
+                "native_model_admission": self.server.model_admission.status(),
                 "operational_qualification_evidence": inspect_operational_evidence(
                     self.server.core.system.sovereign_intelligence.registry.all()),
                 "qualification_evidence": [
@@ -1382,6 +1536,24 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self.path
         ).path
 
+        if path == "/plugins/declarations":
+            if not self._require_session():
+                return
+            try:
+                declaration = self._read_json()
+                registered = register_declaration(self.server.config.runtime_dir, declaration)
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_plugin_declaration"})
+                return
+            except FileExistsError:
+                self._send_json(HTTPStatus.CONFLICT, {"error": "plugin_id_exists"})
+                return
+            except (PermissionError, OSError):
+                self._send_json(HTTPStatus.CONFLICT, {"error": "plugin_registry_unavailable"})
+                return
+            self._send_json(HTTPStatus.CREATED, registered)
+            return
+
         if path == "/session":
             self._send_json(
                 HTTPStatus.OK,
@@ -1398,6 +1570,19 @@ class GatewayHandler(BaseHTTPRequestHandler):
                     ),
                 },
             )
+            return
+
+        if path == "/models/install":
+            if not self._require_session():return
+            try:
+                body=self._read_json()
+                if body.get('consent') is not True or body.get('provider')!='ollama' or set(body)!={'consent','provider','model'}:
+                    raise ValueError('Explicit user approval, local provider and model required')
+                state=self.server.local_model_bootstrap.request_download(body['model'])
+            except (ValueError,OSError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST,{'error':'local_model_install_rejected','message':str(exc)[:240]})
+                return
+            self._send_json(HTTPStatus.ACCEPTED,state)
             return
 
         if path == "/executions/propose":
@@ -2279,99 +2464,136 @@ class GatewayHandler(BaseHTTPRequestHandler):
         if path == "/mission":
             if not self._require_session():
                 return
+            # Fail closed before request registration if a server was assembled
+            # without the native admission barrier. In particular, do NOT
+            # silently run Core when an adapter or legacy HTTP fixture omitted it.
+            if not isinstance(getattr(self.server, "model_admission", None), NativeAdmissionBarrier):
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                    "error": "native_model_admission_unavailable",
+                    "message": "Native mission admission was not initialized",
+                })
+                return
 
             try:
                 payload = self._read_json()
+                if not isinstance(payload, dict) or payload.get("model") is not None:
+                    raise ValueError("Per-request model selection is disabled")
+                if payload.get("mode") == "M1_NATIVE_READONLY":
+                    if (payload.get("request_id") is not None
+                            or payload.get("model") is not None
+                            or payload.get("research_url") is not None):
+                        raise ValueError("native read-only mode refuses request_id, model and research_url")
+                    from .native_goal import run_native_goal
+                    result = run_native_goal(
+                        prompt=payload.get("prompt"),
+                        workspace_id=payload.get("workspace_id"),
+                        workspaces=self.server.workspaces,
+                    )
+                    self._send_json(HTTPStatus.OK, result)
+                    return
 
                 request_id = payload.get("request_id")
                 result = None
                 cancellation = None
-                if request_id is not None:
-                    # Stable HTTP identity must reach the durable DIRECT lease.
-                    # MissionControl records the cancellation lifecycle separately.
-                    try:
-                        cancellation = self.server.mission_control.register(request_id)
-                    except MissionConflictError:
-                        # A completed request may be returned only after read-only
-                        # verification of the durable request *and* conversation
-                        # receipts. Never call the ordinary run() path here: if
-                        # the request receipt is missing it could execute Core.
-                        record = self.server.mission_control.status(request_id)
-                        if (record["state"] == "completed"
-                                and payload.get("mode", "M0_DIRECT") == "M0_DIRECT"):
-                            replayed = self.server.mission_runner.replay_completed_only(
-                                request_id=request_id,
-                                prompt=payload.get("prompt"),
-                                model=payload.get("model"),
-                                max_tokens=payload.get("max_tokens", 512),
-                                conversation_id=payload.get("conversation_id"),
-                                workspace_id=payload.get("workspace_id"),
-                                ui_language=payload.get("ui_language"),
-                            )
-                            self._send_json(
-                                HTTPStatus.OK if replayed.get("ok") else HTTPStatus.UNPROCESSABLE_ENTITY,
-                                replayed,
-                            )
-                            return
-                        raise
-                foreground_engaged = False
+                # Claim the bounded foreground lease FIRST, before any durable
+                # MissionControl request ID registration. A rejected admission
+                # must leave no queued/ghost receipt and must execute no Core.
+                foreground_token = self.server.model_admission.begin_foreground(wait_seconds=2.0)
                 try:
                     if request_id is not None:
-                        self.server.mission_control.start(request_id)
-                    self.server.autonomous_qualification.user_activity(True)
-                    foreground_engaged = True
-                    result = (
-                        self.server
-                        .mission_runner
-                        .run(
-                        prompt=payload.get(
-                            "prompt"
-                        ),
-                        model=payload.get(
-                            "model"
-                        ),
-                        max_tokens=payload.get(
-                            "max_tokens",
-                            512,
-                        ),
-                        conversation_id=(
-                            payload.get(
-                                "conversation_id"
-                            )
-                        ),
-                        workspace_id=(
-                            payload.get(
-                                "workspace_id"
-                            )
-                        ),
-                        mode=payload.get(
-                            "mode",
-                            "M0_DIRECT",
-                        ),
-                        research_url=(
-                            payload.get(
-                                "research_url"
-                            )
-                        ),
-                        ui_language=payload.get("ui_language"),
-                        cancellation=cancellation,
-                        request_id=(request_id if payload.get("mode", "M0_DIRECT") == "M0_DIRECT"
-                                    else None),
-                    )
-                    )
-                finally:
-                    if foreground_engaged:
-                        self.server.autonomous_qualification.user_activity(False)
-                    if request_id is not None and cancellation is not None:
-                        self.server.mission_control.finish(
-                            request_id, success=bool(result and result.get("ok")),
-                            cancelled=cancellation.is_set(),
-                            durable_committed=bool(result and result.get("tx_committed")),
+                        # Stable HTTP identity must reach the durable DIRECT lease.
+                        # MissionControl records the cancellation lifecycle separately.
+                        try:
+                            cancellation = self.server.mission_control.register(request_id)
+                        except MissionConflictError:
+                            # A completed request may be returned only after read-only
+                            # verification of the durable request *and* conversation
+                            # receipts. Never call the ordinary run() path here: if
+                            # the request receipt is missing it could execute Core.
+                            record = self.server.mission_control.status(request_id)
+                            if (record["state"] == "completed"
+                                    and payload.get("mode", "M0_DIRECT") == "M0_DIRECT"):
+                                replayed = self.server.mission_runner.replay_completed_only(
+                                    request_id=request_id,
+                                    prompt=payload.get("prompt"),
+                                    model=payload.get("model"),
+                                    max_tokens=payload.get("max_tokens", 512),
+                                    conversation_id=payload.get("conversation_id"),
+                                    workspace_id=payload.get("workspace_id"),
+                                    ui_language=payload.get("ui_language"),
+                                )
+                                self._send_json(
+                                    HTTPStatus.OK if replayed.get("ok") else HTTPStatus.UNPROCESSABLE_ENTITY,
+                                    replayed,
+                                )
+                                return
+                            raise
+                    foreground_engaged = False
+                    try:
+                        if request_id is not None:
+                            self.server.mission_control.start(request_id)
+                        self.server.autonomous_qualification.user_activity(True)
+                        foreground_engaged = True
+                        result = (
+                            self.server
+                            .mission_runner
+                            .run(
+                            prompt=payload.get(
+                                "prompt"
+                            ),
+                            model=payload.get(
+                                "model"
+                            ),
+                            max_tokens=payload.get(
+                                "max_tokens",
+                                512,
+                            ),
+                            conversation_id=(
+                                payload.get(
+                                    "conversation_id"
+                                )
+                            ),
+                            workspace_id=(
+                                payload.get(
+                                    "workspace_id"
+                                )
+                            ),
+                            mode=payload.get(
+                                "mode",
+                                "M0_DIRECT",
+                            ),
+                            research_url=(
+                                payload.get(
+                                    "research_url"
+                                )
+                            ),
+                            ui_language=payload.get("ui_language"),
+                            cancellation=cancellation,
+                            request_id=(request_id if payload.get("mode", "M0_DIRECT") == "M0_DIRECT"
+                                        else None),
                         )
+                        )
+                    finally:
+                        if foreground_engaged:
+                            self.server.autonomous_qualification.user_activity(False)
+                        if request_id is not None and cancellation is not None:
+                            self.server.mission_control.finish(
+                                request_id, success=bool(result and result.get("ok")),
+                                cancelled=cancellation.is_set(),
+                                durable_committed=bool(result and result.get("tx_committed")),
+                            )
+                finally:
+                    # Includes duplicate completed replay, validation errors,
+                    # cancellation, Core failure, and durable finish failures.
+                    self.server.model_admission.end_foreground(foreground_token)
             except RequestReplayBlocked as exc:
                 # A conflict is not proof of a failed or rolled-back Core TX.
                 self._send_json(HTTPStatus.CONFLICT,
                                 {"error": "mission_reconciliation_required", "message": str(exc)})
+                return
+            except ForegroundAdmissionBusy as exc:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {
+                    "error": "native_model_admission_busy", "message": str(exc)})
                 return
             except MissionConflictError as exc:
                 self._send_json(HTTPStatus.CONFLICT, {"error":"duplicate_mission_request", "message":str(exc)})
@@ -2524,6 +2746,24 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self.path
         ).path
 
+        if path.startswith("/plugins/declarations/"):
+            if not self._require_session():
+                return
+            identifier = self._resource_id(path, "/plugins/declarations/")
+            try:
+                result = remove_declaration(self.server.config.runtime_dir, identifier)
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_plugin_identifier"})
+                return
+            except KeyError:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "plugin_declaration_not_found"})
+                return
+            except (PermissionError, OSError):
+                self._send_json(HTTPStatus.CONFLICT, {"error": "plugin_registry_unavailable"})
+                return
+            self._send_json(HTTPStatus.OK, result)
+            return
+
         workspace_id = (
             self._resource_id(
                 path,
@@ -2639,19 +2879,24 @@ def build_server(
         config
         or GatewayConfig.from_env()
     )
-    core = MaestroCoreBridge(
-        config.runtime_dir
-    )
-
-    return GatewayHTTPServer(
-        (
-            config.host,
-            config.port,
-        ),
-        GatewayHandler,
-        config=config,
-        core=core,
-    )
+    # The same local identity is used for all ports and all Gateway processes
+    # sharing ~/.maestro/user/mission-controls. This path is NOT env-tunable.
+    # A future authenticated installer must provision this directory (0700).
+    # Until then failure to find an owner-only path deliberately blocks boot.
+    owner_root = Path.home() / ".maestro" / "runtime" / "gateway-owner-p043b2j"
+    owner_lease = GatewayOwnerLease(owner_root)
+    owner_lease.__enter__()
+    try:
+        # Acquire journal ownership BEFORE any Core or journal construction,
+        # socket bind, background worker, or route-history initialization.
+        core = MaestroCoreBridge(config.runtime_dir)
+        return GatewayHTTPServer(
+            (config.host, config.port), GatewayHandler,
+            config=config, core=core, owner_lease=owner_lease,
+        )
+    except BaseException:
+        owner_lease.__exit__(None, None, None)
+        raise
 
 
 def main() -> int:

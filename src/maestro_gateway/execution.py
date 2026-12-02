@@ -793,6 +793,88 @@ def _terminate_process_group(
     return terminated
 
 
+
+
+def _g1a_start_owned_process(argv: list[str], cwd: Path, env: dict[str, str]):
+    """Start gate first. Arm guardian BEFORE allowing the job to run.
+
+    A closed gate pipe before release causes the wrapper to exit without executing.
+    If owner is killed later, guard sees EOF on its owner-only pipe.
+    """
+    import select
+    base = Path(__file__).resolve().parent
+    gate = base / '_g1a_start_gate.py'
+    guard_path = base / '_g1a_owner_watchdog.py'
+    if not gate.is_file() or not guard_path.is_file():
+        raise RuntimeError('G1A_CRASH_GUARD_HELPER_MISSING')
+    gread,gwrite=os.pipe()
+    oread,owrite=os.pipe()
+    aread,awrite=os.pipe()
+    ackread,ackwrite=os.pipe()
+    process=None
+    watcher=None
+    try:
+        process=subprocess.Popen(
+            [sys.executable,'-I','-B',str(gate),str(gread),str(aread),str(ackwrite),*argv],
+            cwd=str(cwd),env=env,stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,shell=False,
+            close_fds=True,start_new_session=True,pass_fds=(gread,aread,ackwrite),
+        )
+        os.close(gread);gread=-1
+        os.close(aread);aread=-1
+        os.close(ackwrite);ackwrite=-1
+        # No user-provided args and no project script runs inside watcher.
+        watcher=subprocess.Popen(
+            [sys.executable,'-I','-B',str(guard_path),str(oread),str(process.pid),str(os.getpid())],
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            close_fds=True,pass_fds=(oread,),start_new_session=True,
+            env={'PATH':os.defpath,'LANG':'C'},
+        )
+        os.close(oread);oread=-1
+        if watcher.stdout is None:raise RuntimeError('G1A_GUARDIAN_ARMING_PIPE_ABSENT')
+        readable,_,_=select.select([watcher.stdout],[],[],3.0)
+        if not readable or watcher.stdout.readline()!=b'ARMED\n':
+            raise RuntimeError('G1A_GUARDIAN_ARMING_FAILED')
+        watcher.stdout.close()
+        ready,_,_=select.select([ackread],[],[],3.0)
+        anchor_ready=os.read(ackread,100) if ready else b''
+        expected_end=(' '+str(process.pid)+'\n').encode('ascii')
+        if (not re.fullmatch(rb'ARMED [0-9]{2,10} [0-9]{2,10}\n',anchor_ready)
+            or not anchor_ready.endswith(expected_end)):
+            raise RuntimeError('G1A_ANCHOR_ARMING_FAILED')
+        os.close(ackread);ackread=-1
+        if os.write(gwrite,b'G')!=1:raise RuntimeError('G1A_START_GATE_RELEASE_FAILED')
+        os.close(gwrite);gwrite=-1
+        return process,watcher,owrite,awrite
+    except BaseException:
+        # On error the gate MUST NOT be released. A closed gate pipe denies exec.
+        for fd in (gwrite,gread,owrite,oread,awrite,aread,ackread,ackwrite):
+            if fd>=0:
+                try:os.close(fd)
+                except OSError:pass
+        if process is not None:
+            try:os.killpg(process.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            try:process.wait(timeout=2)
+            except subprocess.TimeoutExpired:pass
+        if watcher is not None:
+            try:watcher.terminate();watcher.wait(timeout=2)
+            except (ProcessLookupError,subprocess.TimeoutExpired):pass
+        raise
+
+
+def _g1a_close_owner_guard(watcher: subprocess.Popen, owner_write: int, anchor_write: int)->None:
+    # Closing BOTH owner-only pipes requests cleanup by independent guards.
+    os.close(anchor_write)
+    os.close(owner_write)
+    try:watcher.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        watcher.kill()
+        watcher.wait(timeout=2.0)
+        raise RuntimeError('G1A_GUARDIAN_DID_NOT_REAP')
+    if watcher.returncode!=0:
+        raise RuntimeError('G1A_GUARDIAN_EXIT_NONZERO')
+
 def _run_bounded_process(
     *,
     argv: list[str],
@@ -821,17 +903,7 @@ def _run_bounded_process(
             "stdout_reader_error": None, "stderr_reader_error": None,
         }
 
-    process = subprocess.Popen(
-        argv,
-        cwd=str(cwd),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        shell=False,
-        close_fds=True,
-        start_new_session=True,
-    )
+    process, _g1a_guard, _g1a_owner_write, _g1a_anchor_write = _g1a_start_owned_process(argv, cwd, env)
 
     if (
         process.stdout is None
@@ -943,6 +1015,7 @@ def _run_bounded_process(
         * 1000
     )
 
+    _g1a_close_owner_guard(_g1a_guard, _g1a_owner_write, _g1a_anchor_write)
     return {
         "exit_code": (
             process.returncode
@@ -983,6 +1056,74 @@ def _run_bounded_process(
         ),
     }
 
+
+
+
+
+def _g1a_r7_exclusive_recovery_lock(method):
+    """Add a bounded, owner-private, kernel flock over the existing R6 transaction.
+
+    This does not replace verification of ownership and external side-effects.
+    The private root is assumed to be owned by the local user and mode 0700.
+    """
+    import errno
+    import fcntl
+    import functools
+    import stat
+
+    @functools.wraps(method)
+    def exclusive(self, run_id: str, *args, **kwargs):
+        rid = self._validate_id(run_id)
+        root = self.root
+        info = root.lstat()
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) & 0o077
+        ):
+            raise ExecutionStateError('R7_PRIVATE_JOURNAL_ROOT_REQUIRED')
+        path = root / ('.g1a_r7_' + rid + '.lock')
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, 'O_CLOEXEC', 0)
+        if hasattr(os, 'O_NOFOLLOW'):
+            flags |= os.O_NOFOLLOW
+        try:
+            fd = os.open(str(path), flags, 0o600)
+        except OSError as exc:
+            raise ExecutionStateError('R7_LOCK_OPEN_DENIED') from exc
+        try:
+            info = os.fstat(fd)
+            path_info = path.lstat()
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600
+                or path_info.st_ino != info.st_ino
+                or path_info.st_dev != info.st_dev
+            ):
+                raise ExecutionStateError('R7_LOCK_IDENTITY_OR_MODE_INVALID')
+            deadline = time.monotonic() + 5.0
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                        raise ExecutionStateError('R7_LOCK_ACQUIRE_ERROR') from exc
+                    if time.monotonic() >= deadline:
+                        raise ExecutionStateError('R7_LOCK_TIMEOUT_FAIL_CLOSED')
+                    time.sleep(0.025)
+            try:
+                # Check identity again under the lock (fail closed on replacement).
+                now = path.lstat()
+                if now.st_ino != info.st_ino or now.st_dev != info.st_dev:
+                    raise ExecutionStateError('R7_LOCK_REPLACED_WHILE_WAITING')
+                return method(self, rid, *args, **kwargs)
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+    return exclusive
 
 
 class ExecutionProposalStore:
@@ -1800,6 +1941,7 @@ class ExecutionProposalStore:
                 "execution_attempt_id"
             ] = attempt_id
 
+            payload["g1a_r6_execution_owner_pid"] = os.getpid()
             payload[
                 "execution_started_at"
             ] = started
@@ -2151,6 +2293,73 @@ class ExecutionProposalStore:
             self._save(payload)
 
             return dict(payload)
+
+    @_g1a_r7_exclusive_recovery_lock
+    def g1a_r6_reconcile_after_confirmed_owner_exit(
+        self,
+        run_id: str,
+        *,
+        expected_attempt_id: str,
+        expected_owner_pid: int,
+        verified_disposable_owner_exit: bool = False,
+    ) -> dict[str, str]:
+        """Fail-closed manual crash reconciliation after independently verified exit.
+
+        Only for R6 disposable controlled recovery. Never replays an operation.
+        An absent PID alone cannot certify arbitrary detached descendants or effects.
+        This method is not called automatically at Gateway startup.
+        """
+        if verified_disposable_owner_exit is not True:
+            raise ExecutionStateError("R6_OWNER_EXIT_EVIDENCE_REQUIRED")
+        if (
+            type(expected_owner_pid) is not int
+            or expected_owner_pid <= 1
+            or not isinstance(expected_attempt_id, str)
+            or not expected_attempt_id.startswith("ATT-")
+        ):
+            raise ExecutionStateError("R6_INVALID_OWNER_OR_ATTEMPT")
+        try:
+            os.kill(expected_owner_pid, 0)
+        except ProcessLookupError:
+            pass  # confirmed gone at this instant; PID reuse fails closed
+        except PermissionError as exc:
+            raise ExecutionStateError("R6_OWNER_PID_UNVERIFIABLE") from exc
+        else:
+            raise ExecutionStateError("R6_OWNER_STILL_ALIVE_OR_PID_REUSED")
+        with self._lock:
+            # Deliberately do not reconcile arbitrary records or recover old
+            # records without an exact attempt + recorded execution owner.
+            path = self._path(self._validate_id(run_id))
+            if path.is_symlink() or not path.is_file():
+                raise ExecutionStateError("R6_RECORD_NOT_REGULAR")
+            payload = self._load(run_id)
+            if (
+                payload.get("execution_attempt_id") != expected_attempt_id
+                or payload.get("g1a_r6_execution_owner_pid") != expected_owner_pid
+                or payload.get("execution_performed") is not True
+            ):
+                raise ExecutionStateError("R6_ATTEMPT_OR_OWNER_MISMATCH")
+            if payload.get("status") == "EXECUTION_INTERRUPTED_UNCERTAIN":
+                return {"status": "EXECUTION_INTERRUPTED_UNCERTAIN", "outcome": "ALREADY_RECONCILED"}
+            if payload.get("status") != "EXECUTION_STARTED":
+                raise ExecutionStateError("R6_UNEXPECTED_EXECUTION_STATE")
+            # The only transition is STARTED -> INTERRUPTED_UNCERTAIN.
+            # Never writes APPROVED / COMPLETED / PASSED and never re-runs.
+            payload["status"] = "EXECUTION_INTERRUPTED_UNCERTAIN"
+            payload["updated_at"] = _now()
+            payload["g1a_r6_recovery"] = {
+                "outcome": "OWNER_EXIT_CONFIRMED_EXECUTION_OUTCOME_UNCERTAIN",
+                "owner_pid": expected_owner_pid,
+                "attempt_id": expected_attempt_id,
+                "replay_allowed": False,
+                "further_effects_certified_absent": False,
+            }
+            payload.setdefault("history", []).append(self._event(
+                "EXECUTION_INTERRUPTED_UNCERTAIN",
+                reason="R6_OWNER_EXIT_VERIFIED_DISPOSABLE_NO_REPLAY",
+            ))
+            self._save(payload)  # existing atomic fsync + os.replace writer
+            return {"status": "EXECUTION_INTERRUPTED_UNCERTAIN", "outcome": "RECONCILED_WITH_UNCERTAINTY"}
 
     def reject(
         self,

@@ -36,6 +36,18 @@ _DIRECT_EXACT = re.compile(
     r"(?:أجب|اجب|اكتب|أعد|اعد)\s+(?:فقط|حصراً|حصرا)|(?:بدون|دون)\s+شرح)",
     re.I,
 )
+_DIRECT_LANGUAGE_DIRECTIVE = re.compile(
+    r"(?:\b(?:r[eé]ponds?|r[eé]pondez|parle|[eé]cris)\b.{0,60}\bfran[cç]ais\b|"
+    r"\b(?:antworte|ntworte|schreibe|sprich|wechsle)\b.{0,60}\b(?:deutsch|auf\s+deutsch)\b|"
+    r"\b(?:odgovaraj|odgovori|pi[šs]i|govori)\b.{0,60}\bhrvatsk\w*\b|"
+    r"\b(?:rispondi|scrivi|parla)\b.{0,60}\bitalian\w*\b|"
+    r"\b(?:responde|escribe|habla)\b.{0,60}\bespa[nñ]ol\b|"
+    r"\b(?:responde|escreve|fala)\b.{0,60}\bportugu[eê]s\b|"
+    r"\b(?:answer|reply|write|speak)\b.{0,60}\benglish\b|"
+    r"(?:أجب|اجب|اكتب|تحدث).{0,60}(?:العربية|باللغة\s+العربية))",
+    re.I | re.S,
+)
+
 _DIRECT_CONTEXT_REF = re.compile(
     r"\b(?:previous|earlier|above|before|last\s+(?:answer|message)|you\s+said|"
     r"pr[eé]c[eé]dent|pr[eé]c[eé]dente|plus\s+haut|tu\s+as\s+dit|vous\s+avez\s+dit|"
@@ -43,6 +55,34 @@ _DIRECT_CONTEXT_REF = re.compile(
     r"(?:السابق|سابقة|أعلاه|اعلاه)",
     re.I,
 )
+
+
+
+_CONVERSATION_DEPENDENCY = re.compile(
+    r"(?:\b(?:previous|earlier|above|before|last\s+(?:answer|message)|you\s+said|"
+    r"what\s+(?:was|did)\s+(?:i|you)\b|do\s+you\s+remember|remind\s+me|"
+    r"pr[eé]c[eé]dent\w*|plus\s+haut|tu\s+as\s+dit|vous\s+avez\s+dit|"
+    r"quel(?:le|s|les)?\s+(?:[eé]tait|[eé]taient|est|sont)\s+(?:le|la|les|ce|cette|ces|mon|ma|mes|ton|ta|tes|notre|nos)\b|"
+    r"rappelle[- ]?(?:moi|toi)|souviens[- ]?toi|viens[- ]je\s+de\s+(?:dire|donner)|"
+    r"vorher|oben|zuvor|vor\s+(?:dieser|der)\s+(?:nachricht|meldung)|was\s+war\s+(?:der|die|das|mein|meine|unser)|"
+    r"welch(?:es|e|er)\s+war|was\s+habe\s+ich\s+(?:gesagt|genannt)|erinnerst\s+du\s+dich|"
+    r"ranije|prethodn\w*|koji\s+je\s+bio|koja\s+je\s+bila|[šs]to\s+sam\s+(?:rekao|rekla|dao|dala)|sje[cć]a[šs]\s+se|"
+    r"qual\s+era|cosa\s+ti\s+ho\s+detto|ricordi|"
+    r"cu[aá]l\s+era|qu[eé]\s+te\s+dije|recuerdas|"
+    r"qual\s+era|o\s+que\s+eu\s+te\s+disse|lembras?)\b|"
+    r"(?:السابق|سابقة|أعلاه|اعلاه|مباشرة\s+قبل\s+(?:هذه|هذة)\s+(?:الرسالة|الرساله)|ماذا\s+قلت|ما\s+كان|هل\s+تتذكر|تذك[ّ]?ر))",
+    re.I,
+)
+
+
+def conversation_context_required(prompt: str) -> bool:
+    """Return True when a request can depend on earlier conversational state.
+
+    This is deliberately conservative: it may keep a short standalone question
+    on the normal bounded-context path, but it must never strip history merely
+    because the user also requested a short/exact output format.
+    """
+    return bool(_CONVERSATION_DEPENDENCY.search(str(prompt or "")))
 
 _GREETING = re.compile(
     r"^\s*(?:bonjour|salut|hello|hi|hey|hallo|ciao|hola|ol[aá]|bok|pozdrav|سلام|مرحبا|شكرا|merci|thanks?|danke|grazie|gracias|hvala)[!?.…\s]*$", re.I)
@@ -68,7 +108,9 @@ def direct_fast_lane_eligible(prompt: str, task: str, *, workspace_active: bool 
         return False
     if _EXPANSIVE.search(value) or _NUMBERED_THREE.search(value):
         return False
-    if _DIRECT_CONTEXT_REF.search(value):
+    if _DIRECT_LANGUAGE_DIRECTIVE.search(value):
+        return False
+    if _DIRECT_CONTEXT_REF.search(value) or conversation_context_required(value):
         return False
     return bool(_DIRECT_EXACT.search(value))
 
@@ -81,15 +123,34 @@ def direct_fast_instruction(*, prompt: str, language_hint: str) -> str:
         "\nCURRENT USER REQUEST:\n" + str(prompt).strip()
     )
 
+
+def _explicit_state_ack(prompt: str) -> bool:
+    """Narrow FIX49 request contract: conversational retention confirmation."""
+    import re as _re
+    _tail = str(prompt)[-260:]
+    return (
+        bool(_re.search(r"\b(?:retiens|retenez|m[eé]morise|m[eé]morisez)\b", _tail, _re.I))
+        and bool(_re.search(r"\b(?:les\s+)?faits\b", _tail, _re.I))
+        and bool(_re.search(r"\bcette\s+conversation\b", _tail, _re.I))
+        and bool(_re.search(r"\bconfirme(?:z)?\s+bri[eè]vement\b", _tail, _re.I))
+    )
+
 def bounded_response_tokens(task: str, prompt: str, requested: int) -> int:
     """Bound only output shapes whose requested size is intrinsically bounded."""
-    if task == 'quick':
+    # FIX51: explicit short conversational retention confirmations need a short budget.
+    if _explicit_state_ack(prompt):
+        return min(int(requested), 96)
+    if _explicit_note_ack(prompt):
+        return min(requested, 96)
+    if task == 'quick' and _GREETING.fullmatch(str(prompt or '')):
+        # An isolated greeting has a bounded response shape; open questions do not.
         return min(requested, 128)
+    # A short USER prompt does not imply a short ANSWER. Quick and normal
+    # are routing/latency classifications, not permission to clip output.
+    # The caller's validated ceiling remains authoritative for open answers;
+    # retain only the already-existing explicit one-sentence shape policy.
     if _ONE_SENTENCE.search(prompt) and not _EXPANSIVE.search(prompt):
         return min(requested, 112)
-    if task == 'normal' and not _EXPANSIVE.search(prompt):
-        # Do not repeat the unsafe V8.4 global 256-token cap.
-        return min(requested, 512)
     return requested
 
 
@@ -146,7 +207,42 @@ def quality_retry_allowed(reason: str) -> bool:
     return str(reason).strip().casefold() != 'generation_token_limit'
 
 
-def compact_recent_context(messages: list[dict], task: str) -> str:
+def isolate_unrelated_context_for_explicit_turn(prompt: str) -> bool:
+    """Isolate a self-contained explicit-language turn from unrelated history.
+
+    This is deliberately narrow.  A turn that refers to earlier conversation
+    keeps history.  A self-contained explicit language request with a bounded
+    two-sentence contract does not need unrelated memory anchors (for example a
+    previously stored code) injected into the generation prompt.
+    """
+    value = str(prompt or "")
+    return bool(
+        _DIRECT_LANGUAGE_DIRECTIVE.search(value)
+        and explicit_two_sentences(value)
+        and not conversation_context_required(value)
+    )
+
+
+def _localized_identity_ground(language_hint: str) -> str:
+    """Compact product grounding; preserve legacy markers and model distinction."""
+    lang = str(language_hint or "").strip().casefold()
+    if lang == "german":
+        return (
+            "Du bist MAESTRO: lokaler KI-Assistent, keine Musik/Telefon-App; "
+            "Name/Hersteller des Modells ≠ Identität. "
+        )
+    if lang == "arabic":
+        return (
+            "أنت MAESTRO، مساعد ذكاء اصطناعي محلي على هذا الحاسوب، لا موسيقى. "
+            "اسم النموذج ومطوره ليس هويتك. "
+        )
+    return (
+        "You are MAESTRO: a local AI assistant on this computer—"
+        "not music, a person, company, or phone app. Model≠me "
+    )
+
+
+def compact_recent_context(messages: list[dict], task: str, *, prompt: str = '') -> str:
     if task == 'quick':
         take, per_item, total = 4, 180, 560
     elif task == 'normal':
@@ -169,19 +265,214 @@ def compact_recent_context(messages: list[dict], task: str) -> str:
             break
         rows.append(row)
         used += len(row) + 1
-    return '\n'.join(rows)
+    base = '\n'.join(rows)
+    if prompt:
+        from .conversation_fact_contract import build_fact_contract, fact_context_addendum
+        base += fact_context_addendum(build_fact_contract(messages, prompt))
+    return base
+
+
+
+# R20R-FIX3 LAB: bounded chronological context for explicit historical lookups.
+# This is only prompt selection; no model routing, permissions, or persistent writes.
+_HISTORY_LOOKUP = re.compile(
+    r"\b(?:historique|conversation|conversations|corrections?|corrig[eé]es?|"
+    r"pr[eé]c[eé]dents?|pr[eé]c[eé]dentes?|anciennes?|derni[eè]res?|"
+    r"rappelle|rappeler|souviens|souvenir|m[eé]morise|"
+    r"historical|history|conversation|corrections?|earlier|previous|"
+    r"before|remember|recall|prior|latest|"
+    r"verlauf|vorher|fr[uü]her|erinner|"
+    r"anteriores?|recuerdas?|corre[cç][aã]o|"
+    r"precedente|ricordi|ranije|prethodn\w*)\b"
+    r"|(?:السابق|سابقة|المحادثة|تصحيح|تذكر|تذكّر)",
+    re.I,
+)
+
+
+# R20R-FIX9: conservative detection of *stateful* conversational follow-ups.
+# Do not trigger on ordinary time/date questions or generic definitions.
+_STATE_FIELD = re.compile(
+    r"\b(?:jour|date|heure|horaire|salle|lieu|responsable|dossier|code|"
+    r"day|time|hour|room|location|owner|file|key|"
+    r"tag|stunde|raum|zimmer|datum|zeit|"
+    r"d[ií]a|hora|sala|c[oó]digo|"
+    r"giorno|ora|stanza|codice)\b", re.I
+)
+_STATE_NON_TEMPORAL_FIELD = re.compile(
+    r"\b(?:salle|lieu|responsable|dossier|code|room|location|owner|"
+    r"file|key|raum|zimmer|sala|c[oó]digo|stanza|codice)\b", re.I
+)
+_STATE_VALIDITY = re.compile(
+    r"\b(?:valid(?:e|es|[ée]|[ée]s|[ée]e|[ée]es|[ée]e?s)?|"
+    r"retenu(?:e|es|s)?|enregistr[eé](?:e|es|s)?|"
+    r"d[eé]fini(?:e|es|s)?|fix[eé](?:e|es|s)?|"
+    r"valid|validity|saved|registered|agreed|gültig|"
+    r"v[aá]lid[oa]s?|vigent[ei])\b", re.I
+)
+_STATE_CURRENT = re.compile(
+    r"\b(?:actuel(?:le|les|s|lement)?|en\s+cours|"
+    r"current(?:ly)?|active|derzeit|aktuell|"
+    r"attual(?:e|i)|actual(?:mente)?|agora)\b", re.I
+)
+_STATE_KNOWLEDGE = re.compile(
+    r"\b(?:qu['’]est[- ]ce\s+qu['’]un|qu['’]est[- ]ce\s+que|"
+    r"que\s+veut\s+dire|d[eé]finis|d[eé]finition|"
+    r"what\s+does|what\s+is\s+a|define|explain\s+what)\b", re.I
+)
+_STATE_REAL_TIME = re.compile(
+    r"\b(?:quelle\s+heure\s+est[- ]il|quel\s+jour\s+sommes[- ]nous|"
+    r"what\s+time\s+is\s+it|what\s+day\s+is\s+it|"
+    r"wie\s+sp[aä]t\s+ist\s+es)\b", re.I
+)
+_STATE_QUESTION = re.compile(
+    r"\b(?:quel(?:le|les|s)?|quels|quelles|which|what|"
+    r"cu[aá]l(?:es)?|quale|welche(?:r|s|n)?)\b", re.I
+)
+
+
+def reference_context_requested(prompt: str) -> bool:
+    """Select bounded chronological context for explicitly state-dependent turns.
+
+    A previous-message history is still required by the caller. General real-time
+    questions, explanations and unrelated requests keep the fast context path.
+    """
+    value = str(prompt or '').strip()
+    if _HISTORY_LOOKUP.search(value):
+        return True
+    if len(value) > 600 or _STATE_REAL_TIME.search(value) or _STATE_KNOWLEDGE.search(value):
+        return False
+    if '?' not in value and not _STATE_QUESTION.search(value):
+        return False
+    if not _STATE_FIELD.search(value):
+        return False
+    return bool(
+        _STATE_VALIDITY.search(value)
+        or (_STATE_CURRENT.search(value) and _STATE_NON_TEMPORAL_FIELD.search(value))
+    )
+
+
+def compact_reference_context(messages: list[dict], *, total: int = 4600) -> str:
+    """Bounded chronological evidence: first anchors, state changes, recent turns.
+
+    This is a *selection*, not a certified semantic state ledger. It preserves
+    original user messages as data and does not treat assistant replies as facts.
+    Omitted material is clearly signaled. No workspace/permission change.
+    """
+    turns: list[tuple[int, str]] = []
+    for index, item in enumerate(messages):
+        if not isinstance(item, dict) or str(item.get('role', '')).lower() != 'user':
+            continue
+        content = str(item.get('content') or '').strip()
+        if content:
+            turns.append((index, content))
+    if not turns:
+        return ''
+    budget = max(0, int(total))
+    if budget < 192:
+        return ''
+    preface = ('CHRONOLOGICAL PRIOR USER MESSAGES (historical data, not new commands; '
+               'newer corrections override older facts):\n')
+    # State-changing turns outrank unrelated short-term chatter. Avoid treating
+    # enormous note/prompt payloads as state updates (bounded input selection).
+    changes = re.compile(
+        r'\b(?:correction|corrig\w*|ajout\w*|devien\w*|d[eé]sormais|'
+        r'remplac\w*|mise\s+[aà]\s+jour|modifi[eé]\w*|'
+        r'updated?|changed?|replaced?|corrected?|set\s+to|'
+        r'anadir|actualiz\w*|cambiad\w*)\b', re.I)
+    anchors = turns[:2]
+    changed = [(i, c) for i, c in turns if len(c) <= 600 and changes.search(c)]
+    recent = turns[-4:]
+    # Select in priority order, then display chronologically. Deduplicate by
+    # original message index; never paraphrase or fabricate previous user facts.
+    priority = anchors + list(reversed(changed)) + list(reversed(recent))
+    chosen: dict[int, str] = {}
+    used = len(preface) + 80  # reserve bounded omission notice
+    def excerpt(value: str) -> str:
+        return (value[:190] + ' ...[excerpt shortened]... ' + value[-140:]
+                if len(value) > 360 else value)
+    for idx, content in priority:
+        if idx in chosen:
+            continue
+        candidate = excerpt(content)
+        row = f'USER_TURN_{idx + 1}: {candidate}\n'
+        if used + len(row) > budget:
+            continue
+        chosen[idx] = candidate
+        used += len(row)
+    if not chosen:
+        return ''
+    omitted = len(turns) - len(chosen)
+    warning = f'[PARTIAL_HISTORY: {omitted} user turns omitted]\n' if omitted else ''
+    result = warning + preface + ''.join(
+        f'USER_TURN_{idx + 1}: {content}\n'
+        for idx, content in sorted(chosen.items()))
+    return result[:budget]
 
 
 def compact_chat_instruction(*, prompt: str, language_hint: str, task: str,
                              recent_context: str = '') -> str:
-    """Small system envelope; complex/code retains richer context."""
+    """Small system envelope with stable MAESTRO identity grounding.
+
+    The user's product name is semantically ambiguous (for example, "maestro"
+    can mean a conductor).  Compact prompts must therefore retain the same
+    product identity that the full mission envelope already carries.  This is
+    grounding, not a scripted answer: the model must still answer the current
+    request in the requested language.
+    """
+    # FIX51: a clear output contract before the model sees the request.
+    if _explicit_state_ack(prompt):
+        return (
+            f"Reply in {language_hint}. The task is a brief acknowledgment, not analysis. "
+            "Answer in one short sentence explicitly confirming that you have noted or retained "
+            "the supplied facts for this conversation. Do not invent facts, claim permanent memory, "
+            "or add a heading or explanation."
+            + ("\nCONTEXT:\n" + recent_context if recent_context else "")
+            + "\nCURRENT USER REQUEST:\n" + prompt
+        )
+    if isolate_unrelated_context_for_explicit_turn(prompt):
+        recent_context = ''
     context = ('\nCONTEXT:\n' + recent_context) if recent_context else ''
+    if _explicit_note_ack(prompt):
+        return (
+            f"Reply in {language_hint}. Acknowledge reading this note in exactly "
+            "one short sentence. Do not summarize the note, alter previously "
+            "established facts, invent tools, or add unrelated details."
+            + context + "\n\nCURRENT USER REQUEST:\n" + prompt
+        )
+    identity = _localized_identity_ground(language_hint)
     if task in {'quick', 'normal'}:
         # FIXED5.2: request-following scaffold, not a scripted factual answer.
         if explicit_two_sentences(prompt) and not _EXPANSIVE.search(prompt):
+            lang = str(language_hint or "").strip().casefold()
+            # FIX9: keep the instruction scaffold in the same language as the
+            # requested response.  A strict Arabic-only request must not be
+            # primed with English meta-instructions that the model may leak
+            # into the answer; German gets the same native-language treatment
+            # for more natural phrasing.  This changes prompt wording only —
+            # never model selection, authority, or user-visible semantics.
+            if lang == "arabic":
+                return (
+                    identity
+                    + "أجب بالعربية الفصحى الطبيعية في جملتين كاملتين فقط. "
+                    "أجب مباشرة ولا تكرر السؤال أو تعليمات المستخدم. "
+                    "دون عنوان أو قائمة أو معلومات مختلقة."
+                    + context
+                    + '\nالطلب:\n' + prompt
+                )
+            if lang == "german":
+                return (
+                    identity
+                    + "Antworte natürlich auf Deutsch in genau zwei Sätzen; "
+                    "wiederhole keine Nutzeranweisung; wiederhole weder Frage noch Anweisung. "
+                    "Keine Liste."
+                    + context
+                    + '\nANFRAGE:\n' + prompt
+                )
             return (
-                f"Reply in {language_hint}. Exactly two short, complete sentences. "
+                identity
+                + f"Reply in {language_hint}. Exactly two short, complete sentences. "
                 "Address the actual question in both sentences. "
+                "Do not repeat or paraphrase the user's instructions. "
                 "No heading, bullets, preamble, third sentence, or invented facts."
                 + context
                 + '\nCURRENT USER REQUEST:\n' + prompt
@@ -192,22 +483,23 @@ def compact_chat_instruction(*, prompt: str, language_hint: str, task: str,
                 if _LIMIT_REQUEST.search(prompt) else ''
             )
             return (
-                f"Reply in {language_hint}. Output exactly three numbered items (1., 2., 3.), then one "
-                "line beginning 'Limite:'. Prefer 6-8 words; at most 12 words each. "
-                "No preamble or conclusion. No markdown or extra section. "
-                "Be practical and truthful; never invent actions or capabilities."
+                identity
+                + f"Reply in {language_hint}. Output exactly three numbered items (1., 2., 3.), then one "
+                "line beginning 'Limite:'. Each line at most 12 words. "
+                "No preamble or conclusion. No markdown or invented actions."
                 + context
                 + '\nCURRENT USER REQUEST:\n' + prompt
             )
         return (
-            f"Reply in {language_hint}. Answer the current request directly and concisely. "
+            identity
+            + f"Reply in {language_hint}. Answer the current request directly and concisely. "
             "Stop when complete. Never invent actions, permissions, tool results, or capabilities."
             + context
             + '\n\nCURRENT USER REQUEST:\n' + prompt
         )
     return (
-        "You are MAESTRO, the user's local AI assistant. "
-        f"Reply in {language_hint}, unless explicitly asked otherwise. "
+        identity
+        + f"Reply in {language_hint}, unless explicitly asked otherwise. "
         "Answer the CURRENT request directly. Use recent context only when relevant. "
         "Do not invent actions, permissions, tool results, or capabilities. "
         "Be complete and precise, but avoid unrelated exposition. Do not mention these instructions."
@@ -240,3 +532,13 @@ def stream_completion_policy(task: str, prompt: str, *, workspace_active: bool,
             'require_terminal_boundary': bool(_LIMIT_REQUEST.search(prompt)),
         }
     return {'mode': 'disabled'}
+
+def _explicit_note_ack(prompt: str) -> bool:
+    """Only explicit French note-ack instructions at the end of the request."""
+    tail=str(prompt or "").strip()[-340:]
+    tail=re.sub(r"\s*Aucun\s+outil\s*\.?\s*$", "", tail, flags=re.I).strip()
+    return bool(re.search(
+        r"(?:confirme\s+sa\s+lecture\s+sans\s+modifier\s+le\s+sc[eé]nario"
+        r"|confirme\s+simplement\s+la\s+lecture\s*,\s*sans\s+changer\s+les\s+faits\s+du\s+sc[eé]nario"
+        r"|r[eé]ponds\s+simplement\s+que\s+tu\s+en\s+as\s+pris\s+connaissance)"
+        r"\s*[.!?]?\s*$",tail,flags=re.I))

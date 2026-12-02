@@ -25,7 +25,7 @@ class V89DecodeBudgetTests(unittest.TestCase):
 
     def test_general_normal_budget_is_not_globally_reduced(self):
         self.assertEqual(bounded_response_tokens('normal', 'Explique ce sujet.', 320), 320)
-        self.assertEqual(bounded_response_tokens('normal', 'Explique ce sujet.', 900), 512)
+        self.assertEqual(bounded_response_tokens('normal', 'Explique ce sujet.', 900), 900)
 
     def test_structured_instruction_requests_four_short_lines(self):
         text = compact_chat_instruction(prompt=PROMPT, language_hint='French', task='normal')
