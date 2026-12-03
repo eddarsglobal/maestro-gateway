@@ -2933,6 +2933,10 @@ def main() -> int:
     print("=" * 72)
 
     try:
+        # Startup in the owned process, before any HTTP mission is admitted.
+        # Empty provider load only; no autonomous inference or user turn.
+        from .startup_warmup import prepare_startup
+        prepare_startup(server.core)
         server.serve_forever(
             poll_interval=0.25
         )
