@@ -6,6 +6,7 @@ Keep the cold startup separate from a real user's inference receipt.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import http.client
 import json
 import os
@@ -97,19 +98,40 @@ def preload(resource, request=_request, memory_ok=_memory_ok):
     local = [r for r in _models(request('/api/tags')) if _is_model(r, name)]
     if len(local) != 1 or not _installed_local(local[0]):
         return 'SKIP_NOT_VERIFIED_LOCAL'
-    resident = _models(request('/api/ps'))
-    if any(not _is_model(r, name) for r in resident):
-        return 'SKIP_OTHER_MODEL_RESIDENT'
-    if resident:
-        return 'ALREADY_RESIDENT'
+    # Do not shorten a longer existing cache lease or change another runner's context.
+    def inspect(rows):
+        if any(not _is_model(r, name) for r in rows):
+            return 'SKIP_OTHER_MODEL_RESIDENT'
+        if not rows:
+            return None
+        if len(rows) != 1 or rows[0].get('digest') != local[0]['digest']:
+            return 'SKIP_RESIDENT_IDENTITY_UNVERIFIED'
+        if rows[0].get('context_length') != CONTEXT:
+            return 'SKIP_RESIDENT_CONTEXT_UNVERIFIED'
+        expiry = remaining(rows[0])
+        if expiry is None:
+            return 'SKIP_RESIDENT_EXPIRY_UNVERIFIED'
+        if expiry >= 3600:
+            return 'RESIDENCY_ALREADY_SUFFICIENT'
+        return 'RENEW'
+
+    def remaining(row):
+        try:
+            expires = datetime.fromisoformat(row['expires_at'].replace('Z', '+00:00'))
+            return (expires - datetime.now(timezone.utc)).total_seconds()
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            return None
+
+    status = inspect(_models(request('/api/ps')))
+    if status not in (None, 'RENEW'):
+        return status
     if not memory_ok():
         return 'SKIP_MEMORY_PRESSURE_OR_UNQUALIFIED_OS'
-    # Recheck just before the load, no force-unload, no global Ollama settings.
-    resident = _models(request('/api/ps'))
-    if any(not _is_model(r, name) for r in resident):
-        return 'SKIP_OTHER_MODEL_RESIDENT'
-    if resident:
-        return 'ALREADY_RESIDENT'
+    # Re-observe just before making a provider request. No exclusive claim on
+    # shared Ollama: another client could still change its state concurrently.
+    status = inspect(_models(request('/api/ps')))
+    if status not in (None, 'RENEW'):
+        return status
     result = request('/api/generate', {'model': name, 'prompt': '', 'stream': False,
                                      'keep_alive': KEEP_ALIVE, 'options': {'num_ctx': CONTEXT}})
     if (result.get('done') is not True or result.get('response', '') != ''
@@ -117,9 +139,14 @@ def preload(resource, request=_request, memory_ok=_memory_ok):
             or result.get('done_reason') not in ('load', None)):
         return 'UNEXPECTED_LOAD_RESPONSE'
     after = _models(request('/api/ps'))
-    if any(_is_model(row, name) for row in after):
-        return 'LOADED_VERIFIED'
-    return 'LOAD_NOT_RESIDENT'
+    if len(after) != 1 or not _is_model(after[0], name):
+        return 'LOAD_NOT_RESIDENT'
+    row = after[0]
+    expiry = remaining(row)
+    if (row.get('digest') != local[0]['digest'] or row.get('context_length') != CONTEXT
+            or expiry is None or expiry < 3540):
+        return 'RESIDENCY_DURATION_NOT_VERIFIED'
+    return 'RESIDENCY_RENEWED_VERIFIED' if status == 'RENEW' else 'LOADED_VERIFIED'
 
 
 def prepare_startup(core):
