@@ -1,10 +1,10 @@
-"""MAE-002 R3: scoped prompt compaction and honest native timing."""
+"""MAE-002 R3 FIX1: restored identity wrapper and honest native timing."""
 import json
 import unittest
 from unittest.mock import patch
 
 from maestro_gateway.mission import (
-    _compact_fr_identity_instruction, _maestro_identity_instruction,
+    _maestro_identity_instruction, _MAESTRO_IDENTITY_CONTRACT,
 )
 from maestro_gateway.ollama_gateway_client import (
     GatewayOllamaClient, MISSION_FOREGROUND, MISSION_STREAM_POLICY,
@@ -15,13 +15,12 @@ from maestro_gateway.ollama_gateway_client import (
 class R3Tests(unittest.TestCase):
     def test_instruction_preserves_request_and_contract(self):
         prompt = "Bonjour, qui es-tu et comment peux-tu m'aider à développer une application ?"
-        text = _compact_fr_identity_instruction(prompt, "French")
+        text = _maestro_identity_instruction(prompt)
+        self.assertEqual(text, _MAESTRO_IDENTITY_CONTRACT + prompt)
         self.assertTrue(text.endswith(prompt))
         self.assertEqual(text.count(prompt), 1)
-        self.assertIn("MAESTRO", text)
-        self.assertIn("explicitement autorisées", text)
-        self.assertIn("N'invente ni actions", text)
-        self.assertIn("SYSTEM IDENTITY CONTRACT", _maestro_identity_instruction(text))
+        self.assertIn("SYSTEM IDENTITY CONTRACT", text)
+        self.assertIn("Do not claim tools, permissions", text)
 
     def test_provider_duration_units_and_missing(self):
         self.assertEqual(_provider_duration_ms(15_000_000_000), 15000.0)

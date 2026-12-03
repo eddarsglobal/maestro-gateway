@@ -99,20 +99,6 @@ def _maestro_identity_instruction(instruction: str) -> str:
     return _MAESTRO_IDENTITY_CONTRACT + instruction
 
 
-def _compact_fr_identity_instruction(prompt: str, language_hint: str) -> str:
-    """Fresh ordinary identity turn; global identity contract still wraps this."""
-    return (
-        f"Réponds naturellement en {language_hint}, en respectant toute la demande. "
-        "Faits vérifiés : MAESTRO, assistant IA local sur cet ordinateur ; "
-        "aide limitée aux capacités disponibles et explicitement autorisées. "
-        "Nomme MAESTRO et explique son rôle. "
-        "Ne prétends pas être une personne, un autre modèle, son éditeur ou une entreprise. "
-        "N'invente ni actions, capacités, permissions ni propriété. "
-        "Écris une réponse brève mais complète, en texte simple, sans répétition."
-        + "\n\nCURRENT USER REQUEST:\n" + prompt
-    )
-
-
 def _maestro_identity_intent(prompt: str, language: str = "en") -> bool:
     """Route self-identity without hijacking user bio or model-tech questions."""
     text = " ".join(str(prompt or "").casefold().replace("’", "'").split())
@@ -2188,14 +2174,6 @@ class GovernedDirectMissionRunner:
                 _permission_brief_from_snapshot(capability_snapshot, route_language, prompt)
                 if permission_question and not active_workspace else ''
             )
-            from .response_constraints import explicit_two_sentences
-            compact_fr_identity = (
-                normalized_language(route_language) == "fr"
-                and not active_workspace and not previous_messages
-                and not permission_question and not permission_brief
-                and not explicit_two_sentences(prompt)
-                and _maestro_identity_intent(prompt, route_language)
-            )
             if permission_brief:
                 # G1-R1B: do not inflate a simple permission comparison with the
                 # full multi-page catalogue + long conversation. The REAL live
@@ -2206,10 +2184,6 @@ class GovernedDirectMissionRunner:
                     + permission_brief
                     + "\n\nCURRENT USER REQUEST:\n" + prompt
                 )
-            elif compact_fr_identity:
-                # One concise local identity instruction, still wrapped by the
-                # invariant global contract at the existing inference boundary.
-                base_instruction = _compact_fr_identity_instruction(prompt, language_hint)
             elif (_maestro_identity_intent(prompt, route_language)
                   and not active_workspace):
                 # M35-07: the existing exact identity-intent guard and the
@@ -2375,9 +2349,9 @@ class GovernedDirectMissionRunner:
                 identity_fact_instruction = None
             else:
                 identity_fact_instruction = fact_grounded_identity_instruction(prompt, route_language)
-                if (not compact_fr_identity and normalized_language(route_language) == "fr"
-                        and _maestro_identity_intent(prompt, route_language)):
+                if normalized_language(route_language) == "fr" and _maestro_identity_intent(prompt, route_language):
                     # Augment the existing capability and user context, never replace it.
+                    from .response_constraints import explicit_two_sentences
                     if not explicit_two_sentences(prompt):
                         base_instruction += (
                             "\n\nIdentité vérifiée : MAESTRO, assistant IA local de l'utilisateur. "
