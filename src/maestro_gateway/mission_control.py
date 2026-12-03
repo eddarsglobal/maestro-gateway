@@ -8,12 +8,24 @@ registry; cross-process locking / full transaction coordination are not provided
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 import os
 import re
 import threading
 import time
 import uuid
 from pathlib import Path
+
+# Ephemeral progress is scoped to the current authenticated request thread.
+# Never persist or expose generated text, prompts, model IDs or tool output.
+MISSION_PROGRESS: ContextVar[object | None] = ContextVar("maestro_mission_progress", default=None)
+
+
+def report_model_progress(phase: str, fragments: int = 0, characters: int = 0) -> None:
+    callback = MISSION_PROGRESS.get()
+    if callable(callback):
+        callback(phase, fragments, characters)
+
 
 _ID = re.compile(r"^[a-f0-9]{32}$")
 _TERMINAL = frozenset({"completed", "failed", "cancelled", "interrupted"})
@@ -41,6 +53,7 @@ class MissionControl:
         self.directory.chmod(0o700)
         self._lock = threading.RLock()
         self._active: dict[str, threading.Event] = {}
+        self._progress: dict[str, dict] = {}
         # An abrupt process exit cannot prove rollback or Core TX completion.
         # Inspect all records before editing any: fail closed on corrupt state.
         interrupted = []
@@ -142,6 +155,9 @@ class MissionControl:
             # Never publish a runnable in-memory mission before its durable ID.
             self._store({"request_id": request_id, "state": "queued", "created_at": time.time()})
             self._active[request_id] = event
+            self._progress[request_id] = {
+                "phase": "preparing", "attempt": 0, "fragments": 0, "characters": 0,
+            }
             return event
 
     def start(self, request_id: str) -> None:
@@ -155,6 +171,40 @@ class MissionControl:
             record["state"] = "running"
             self._store(record)
 
+    def publish_progress(self, request_id: str, event: threading.Event,
+                         phase: str, fragments: int = 0, characters: int = 0) -> None:
+        # Match the exact in-memory request token, not just its identifier.
+        # Cancellation and terminal state cannot resurrect a progress entry.
+        if (phase not in {"preparing", "generating", "checking"}
+                or type(fragments) is not int or type(characters) is not int
+                or not 0 <= fragments <= characters <= 8_388_608):
+            return
+        with self._lock:
+            if self._active.get(request_id) is not event or event.is_set():
+                return
+            previous = self._progress.get(request_id)
+            if previous is None:
+                return
+            attempt = previous["attempt"]
+            if phase == "preparing":
+                attempt += 1
+                fragments = characters = 0
+            elif (attempt < 1 or fragments < previous["fragments"]
+                  or characters < previous["characters"]):
+                return
+            self._progress[request_id] = {
+                "phase": phase, "attempt": attempt,
+                "fragments": fragments, "characters": characters,
+            }
+
+    def live_status(self, request_id: str) -> dict:
+        with self._lock:
+            record = self._read(request_id)
+            progress = self._progress.get(request_id)
+            if record["state"] == "running" and progress is not None:
+                return {**record, "live_progress": dict(progress)}
+            return record
+
     def cancel(self, request_id: str) -> dict:
         with self._lock:
             record = self.status(request_id)
@@ -162,6 +212,7 @@ class MissionControl:
             if event is not None and record["state"] not in _TERMINAL:
                 # Abort the ongoing operation *before* potentially slow I/O.
                 event.set()
+                self._progress.pop(request_id, None)
                 record["state"] = "cancel_requested"
                 self._store(record)
             return record
@@ -198,6 +249,7 @@ class MissionControl:
             self._store(record)
             # If durable journal publication fails, keep the active token.
             self._active.pop(request_id, None)
+            self._progress.pop(request_id, None)
             return record
 
     def status(self, request_id: str) -> dict:

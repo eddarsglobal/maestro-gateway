@@ -49,7 +49,7 @@ from .git_staging import (
 )
 from .mission import GovernedDirectMissionRunner
 from .request_journal import RequestReplayBlocked
-from .mission_control import MissionControl, MissionConflictError, MissionCancelledError
+from .mission_control import MissionControl, MissionConflictError, MissionCancelledError, MISSION_PROGRESS
 from .native_admission import NativeAdmissionBarrier, ForegroundAdmissionBusy
 from .cross_process_foreground import CrossProcessForegroundAdmission
 from .gateway_owner_lease import GatewayOwnerLease, OwnerBlocked
@@ -1133,7 +1133,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
             if not self._require_session():
                 return
             try:
-                record = self.server.mission_control.status(query.get("request_id", [None])[0])
+                record = self.server.mission_control.live_status(query.get("request_id", [None])[0])
             except (ValueError, KeyError) as exc:
                 self._send_json(HTTPStatus.NOT_FOUND, {"error":"mission_status_not_found", "message":str(exc)})
                 return
@@ -2529,6 +2529,12 @@ class GatewayHandler(BaseHTTPRequestHandler):
                                 return
                             raise
                     foreground_engaged = False
+                    progress_token = MISSION_PROGRESS.set(
+                        (lambda phase, fragments, characters:
+                            self.server.mission_control.publish_progress(
+                                request_id, cancellation, phase, fragments, characters))
+                        if request_id is not None and cancellation is not None else None
+                    )
                     try:
                         if request_id is not None:
                             self.server.mission_control.start(request_id)
@@ -2574,6 +2580,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                         )
                         )
                     finally:
+                        MISSION_PROGRESS.reset(progress_token)
                         if foreground_engaged:
                             self.server.autonomous_qualification.user_activity(False)
                         if request_id is not None and cancellation is not None:

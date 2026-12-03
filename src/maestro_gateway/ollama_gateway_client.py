@@ -15,7 +15,7 @@ import http.client
 import time
 from contextvars import ContextVar
 
-from .mission_control import MissionCancelledError
+from .mission_control import MissionCancelledError, report_model_progress
 from urllib.parse import urlsplit
 from typing import Any
 
@@ -397,6 +397,8 @@ class GatewayOllamaClient(OllamaClient):
             # this transport requests incremental events for progress tracking.
             stream_payload = {**(payload or {}), "stream": True}
             body = json.dumps(stream_payload).encode("utf-8")
+            if MISSION_FOREGROUND.get():
+                report_model_progress("preparing")
             conn.request("POST", endpoint, body=body,
                          headers={"Content-Type": "application/json"})
             if conn.sock is not None:
@@ -409,6 +411,8 @@ class GatewayOllamaClient(OllamaClient):
                     + error_body.decode("utf-8", errors="replace")[:500]
                 )
             fragments: list[str] = []
+            character_count = 0
+            last_progress_at = 0.0
             final: dict[str, Any] | None = None
             total_bytes = 0
             first_token_ms: float | None = None
@@ -457,6 +461,11 @@ class GatewayOllamaClient(OllamaClient):
                     if first_token_ms is None:
                         first_token_ms = round((time.monotonic() - started) * 1000, 3)
                     fragments.append(part)
+                    character_count += len(part)
+                    now = time.monotonic()
+                    if MISSION_FOREGROUND.get() and (len(fragments) == 1 or now - last_progress_at >= 0.25):
+                        report_model_progress("generating", len(fragments), character_count)
+                        last_progress_at = now
                     if _stream_policy_complete("".join(fragments), stream_policy):
                         # Disconnecting a local Ollama stream cancels surplus
                         # decoding.  The mission-level quality guard still
@@ -504,6 +513,8 @@ class GatewayOllamaClient(OllamaClient):
                     if isinstance((payload or {}).get("options"), dict) else None,
                 "residency_keep_alive": (payload or {}).get("keep_alive"),
             })
+            if MISSION_FOREGROUND.get():
+                report_model_progress("checking", len(fragments), character_count)
             return {**final, "response": text}
         except TimeoutError as exc:
             if cancellation is not None and cancellation.is_set():
