@@ -150,6 +150,31 @@ def _maestro_provider_persona_claim(candidate: str) -> bool:
     ))
 
 
+def _maestro_identity_grounded_for_request(
+    prompt: str, candidate: str, language: str, *, require_structured: bool = False,
+) -> bool:
+    """Ordinary French identity is not a two-sentence formatting contract."""
+    from .response_constraints import explicit_two_sentences
+
+    if (normalized_language(language) != "fr" or require_structured
+            or explicit_two_sentences(prompt)):
+        return maestro_identity_grounded(candidate, language)
+    text = " ".join(str(candidate or "").replace("’", "'").split())
+    text = text.replace("**", "").replace("__", "")
+    # Positive self-identification, not a mere mention or a denied identity.
+    if re.search(r"\bje\s+ne\s+suis\s+pas\s+maestro\b|\bje\s+ne\s+m'appelle\s+pas\s+maestro\b|\bmaestro\s+n'est\s+pas\s+mon\s+nom\b", text, re.I):
+        return False
+    if re.search(r"\bje\s+suis\s+(?:un[e]?\s+)?(?:qwen|ollama|llama|deepseek|claude|gemini|gpt)(?:\b|[-_])", text, re.I):
+        return False
+    return bool(re.search(
+        r"\b(?:je\s+suis\s+maestro|je\s+m'appelle\s+maestro|"
+        r"(?:moi,?\s+)?c'est\s+maestro|"
+        r"je\s+suis\s+(?:ton|votre|un)\s+assistant(?:\s+(?:ia|intelligent|local|personnel|numérique|virtuel)){0,4}\s*[,–—:]\s*maestro|"
+        r"maestro\s+(?:est|:)\s+(?:ton|votre|un)\s+assistant)\b",
+        text, re.I,
+    ))
+
+
 def _maestro_identity_quality(
     quality: QualityResult, prompt: str, candidate: str, language: str,
     *, require_maestro: bool = False,
@@ -165,7 +190,9 @@ def _maestro_identity_quality(
     ):
         return QualityResult(False, "maestro_identity_contradicted", 0.0)
     if (require_maestro or _maestro_identity_intent(prompt, language)) and (
-        not maestro_identity_grounded(candidate, language)
+        not _maestro_identity_grounded_for_request(
+            prompt, candidate, language, require_structured=require_maestro
+        )
     ):
         return QualityResult(False, "maestro_identity_not_grounded", 0.0)
     return quality
@@ -2322,6 +2349,15 @@ class GovernedDirectMissionRunner:
                 identity_fact_instruction = None
             else:
                 identity_fact_instruction = fact_grounded_identity_instruction(prompt, route_language)
+                if normalized_language(route_language) == "fr" and _maestro_identity_intent(prompt, route_language):
+                    # Augment the existing capability and user context, never replace it.
+                    from .response_constraints import explicit_two_sentences
+                    if not explicit_two_sentences(prompt):
+                        base_instruction += (
+                            "\n\nIdentité vérifiée : MAESTRO, assistant IA local de l'utilisateur. "
+                            "Présente-toi naturellement en français sous ce nom et réponds à toute la demande. "
+                            "Respecte la longueur demandée, sans inventer de capacités ni d'autorisations."
+                        )
             if _user_context_statement(prompt):
                 structured_identity_slot_total = 0
             else:
@@ -3272,7 +3308,7 @@ class GovernedDirectMissionRunner:
                                 _identity_facts = maestro_identity_fact_capsule(route_language)
                                 if _retry_lang == "fr":
                                     _identity_directive = (
-                                        "La réponse précédente ne mentionnait pas le nom MAESTRO. "
+                                        "La réponse précédente n'a pas satisfait le contrôle d'identité MAESTRO. "
                                         "Réponds directement en français à la question d'identité, "
                                         "en nommant MAESTRO et en décrivant son rôle local. "
                                         "N'invente ni fournisseur ni autorisation. "
