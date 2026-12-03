@@ -83,6 +83,13 @@ def _duration_seconds(value: str) -> int:
     return int(match.group(1)) * {"s": 1, "m": 60, "h": 3600}[match.group(2)]
 
 
+def _provider_duration_ms(value: Any) -> float | None:
+    """Ollama's native terminal durations are integer nanoseconds."""
+    if type(value) is not int or not 0 <= value <= 86_400_000_000_000:
+        return None
+    return value / 1_000_000.0
+
+
 def reset_stream_metrics() -> None:
     MISSION_STREAM_METRICS.set(None)
 
@@ -234,6 +241,7 @@ class GatewayOllamaClient(OllamaClient):
                 seconds = _duration_seconds(keep_alive)
 
             provider_resident = False
+            residency_observation = "not_checked"
             cross_process_preserved = False
             if foreground:
                 _remember_foreground_residency(model, seconds)
@@ -241,6 +249,10 @@ class GatewayOllamaClient(OllamaClient):
                 in_process_resident = _foreground_residency_remaining(model) > 0
                 if not in_process_resident:
                     provider_resident = self._provider_model_resident(model)
+                    residency_observation = (
+                        "probe_reported_resident" if provider_resident
+                        else "probe_not_confirmed"
+                    )
                 if in_process_resident or provider_resident:
                     # V8.11.3: a fresh Gateway process must not evict an Ollama
                     # model that survived the process restart. Provider /api/ps
@@ -272,7 +284,12 @@ class GatewayOllamaClient(OllamaClient):
                     else "probe_preserve_resident" if keep_alive != "0s"
                     else "probe_ephemeral"
                 ),
-                "provider_resident_before_request": provider_resident,
+                # Preserve the legacy probe boolean; an unobserved foreground
+                # request is unknown, not evidence that the model was cold.
+                "provider_resident_before_request": (
+                    provider_resident if residency_observation != "not_checked" else None
+                ),
+                "provider_residency_observation": residency_observation,
                 "cross_process_residency_preserved": cross_process_preserved,
             }
 
@@ -471,6 +488,8 @@ class GatewayOllamaClient(OllamaClient):
                               and decode_after_first_ms > 0 else None)
             MISSION_STREAM_METRICS.set({
                 "first_token_ms": first_token_ms,
+                "provider_prompt_eval_ms": _provider_duration_ms(final.get("prompt_eval_duration")),
+                "provider_decode_eval_ms": _provider_duration_ms(final.get("eval_duration")),
                 "transport_wall_ms": wall_ms,
                 "decode_after_first_ms": decode_after_first_ms,
                 "generated_characters": len(text),
