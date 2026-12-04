@@ -2375,12 +2375,13 @@ class GovernedDirectMissionRunner:
             )
             # Read-only facts enter only relevant ordinary model requests.
             # Exact/structured output and deterministic Core contracts are untouched.
-            from .hardware_context import instruction_for
+            from .hardware_context import instruction_for, training_planning_requested, training_known_defect
             hardware_context = (
                 instruction_for(prompt) if not structured_identity_slot_total
                 and not direct_fast_lane and identity_fact_instruction is None
                 and not deterministic_without_model else ""
             )
+            hardware_training_plan = bool(hardware_context and training_planning_requested(prompt))
             response = None
             output = ""
             error: str | None = None
@@ -3175,6 +3176,10 @@ class GovernedDirectMissionRunner:
                             quality = QualityResult(
                                 False, "internal_domain_routing_disclosed", 0.0
                             )
+                        if hardware_training_plan and quality.accepted:
+                            defect = training_known_defect(candidate)
+                            if defect:
+                                quality = QualityResult(False, defect, 0.0)
                         quality_reason = quality.reason
                         # G1 receipt only: record the evaluated decision per inference
                         # attempt; NEVER change the guard result or retry policy.
@@ -3245,6 +3250,15 @@ class GovernedDirectMissionRunner:
                             < MAX_QUALITY_RETRIES
                             and timeout_recoveries == 0
                         ):
+                            if quality.reason in {"hardware_gpu_inventory_unverified",
+                                                  "hardware_memory_architecture_unverified"}:
+                                # Avoid another long inference when the observed
+                                # first attempt already consumed most of the budget.
+                                remaining = mission_deadline - time.monotonic()
+                                previous_wall = (model_attempt_metrics[-1].get("wall_ms") or 0) / 1000
+                                if remaining < max(12., previous_wall + 5.):
+                                    from .quality_contract_failure import QualityContractFailure
+                                    raise QualityContractFailure(quality.reason, route_language)
                             quality_retries += 1
                             linguistic_revision_retry = bool(
                                 linguistic_revision_started

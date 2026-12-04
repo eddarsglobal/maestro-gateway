@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -187,11 +188,88 @@ def render(facts: dict[str, Any]) -> str:
     )
 
 
+_MODEL_TOPIC = re.compile(r"\b(?:mod[eè]les?|models?|llm|ia|ai|ki)\b|نموذج", re.I)
+_TRAINING_TOPIC = re.compile(
+    r"\b(?:d[eé]velopp\w*|develop\w*|entra[iî]n\w*|train\w*|"
+    r"fine[- ]?tun\w*|pr[eé][- ]?entra[iî]n\w*|pretrain\w*|"
+    r"distill\w*|anpass\w*|entwickel\w*)\b|تدريب|تطوير", re.I)
+
+
+def training_planning_requested(prompt: str) -> bool:
+    return bool(relevant(prompt) and _MODEL_TOPIC.search(prompt)
+                and _TRAINING_TOPIC.search(prompt))
+
+
+def render_training_plan(facts: dict[str, Any], *, today: date | None = None) -> str:
+    # Separate inventory from provider observations. Do not equate an
+    # inference allocation with installed VRAM or training capability.
+    arch = facts.get("architecture")
+    arch = arch if arch in {"x86_64", "amd64", "arm64", "aarch64", "i386",
+                             "i686", "armv7l"} else "unknown"
+    os_label = {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}.get(
+        facts.get("os"), "unknown")
+    return (
+        f"LOCAL EVIDENCE as of {(today or date.today()).isoformat()}: "
+        f"{os_label}; process architecture={arch}; "
+        f"CPU cores physical/logical={_number(facts.get('physical_cores'))}/"
+        f"{_number(facts.get('logical_cpus'))}; installed RAM={_gib(facts.get('ram_bytes'))}; "
+        f"disk free={_gib(facts.get('disk_free_bytes'))}; "
+        f"current provider inference VRAM allocation={_gib(facts.get('resident_vram_bytes'))}. "
+        "UNKNOWN: physical GPU inventory, installed VRAM, memory architecture, "
+        "training backend compatibility, measured training throughput. "
+        "Zero inference VRAM does not imply no GPU. Process architecture does not prove physical hardware. "
+        "Answer in the user's language. Distinguish (1) improving reasoning of an existing local model "
+        "with orchestration/evaluation without training, (2) fine-tuning if a measured backend supports it, "
+        "(3) training from scratch. No unconditional duration, maximum parameter count, "
+        "GPU requirement or technology forecast from these observations. "
+        "For timing, state missing workload and measured speed; training time = training tokens / measured training tokens per second. "
+        "Respect local-only scope. For an ordinary question prefer about 100-140 words, "
+        "but honor explicit requests for detail.\n\n"
+    )
+
+
+# A deliberately narrow known-defect screen, not semantic certification.
+# Only affirmative unverified claims; unknown/conditional explanations pass.
+_UNSUPPORTED_GPU = re.compile(
+    r"\b(?:n['’]a\s+(?:pas|aucune?)\s+(?:de\s+)?(?:gpu|carte graphique|m[eé]moire vid[eé]o)\b|"
+    r"(?:has|have)\s+no\s+(?:dedicated\s+)?(?:gpu|graphics card|video memory)\b|"
+    r"(?:does not|doesn['’]t)\s+have\s+(?:a\s+)?(?:dedicated\s+)?gpu\b)", re.I)
+_UNSUPPORTED_UNIFIED = re.compile(
+    r"\b(?:votre|notre|your|our|this|ce)\s+(?:mac|ordinateur|computer)\b"
+    r".{0,80}\b(?:utilise|poss[eè]de|dispose|uses|has)\b"
+    r".{0,45}\b(?:m[eé]moire unifi[eé]e|unified memory)\b|"
+    r"\b(?:le|son|the|its)\s+contr[oô]leur de m[eé]moire unifi[eé]\b", re.I)
+_UNCERTAIN = re.compile(
+    r"\b(?:si|if|supposons|assuming|hypoth[eè]se|hypothetical|"
+    r"impossible de (?:dire|conclure|affirmer|savoir)|"
+    r"ne (?:prouve|signifie|d[eé]montre) pas|"
+    r"(?:does not|doesn['’]t) (?:prove|mean|establish)|"
+    r"on ne (?:peut|sait)|cannot (?:infer|conclude|tell|determine))\b", re.I)
+
+
+def training_known_defect(candidate: str) -> str | None:
+    for sentence in re.split(r"(?<=[.!?。！？])\s+|\n+", str(candidate or "")):
+        sentence = sentence.replace("**", "").replace("__", "")
+        for pattern, reason in ((_UNSUPPORTED_GPU, "hardware_gpu_inventory_unverified"),
+                                (_UNSUPPORTED_UNIFIED, "hardware_memory_architecture_unverified")):
+            match = pattern.search(sentence)
+            if match:
+                # A condition in a preceding clause does not license a
+                # factual assertion in the following clause ("even if ..., it has no GPU").
+                prefix = re.split(r"[,;]", sentence[:match.start()])[-1]
+                if not _UNCERTAIN.search(prefix):
+                    return reason
+    return None
+
+
 def instruction_for(prompt: str) -> str:
     if not relevant(prompt):
         return ""
     try:
-        return render(snapshot())
+        facts = snapshot()
+        if training_planning_requested(prompt):
+            return render_training_plan(facts)
+        return render(facts)
     except Exception:
         # A failed observation is not permission or a reason to block chat.
         return ("Local host facts unavailable. Do not invent hardware, training "
