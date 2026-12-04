@@ -262,6 +262,55 @@ def compact_estimate_instruction(*, prompt: str, language: str, retry: bool = Fa
     )
 
 
+# Admission of numerical durations is separate from prose generation.
+# The current collector observes inference resources, not training throughput
+# or the workload required to meet a target reasoning quality.
+_DURATION_QUANTITY = re.compile(
+    r"\b(?:\d+(?:[.,]\d+)?|un(?:e)?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|"
+    r"vingt|trente|quarante|cinquante|cent|mille|quelques|plusieurs|"
+    r"one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|"
+    r"forty|fifty|hundred|thousand|few|several|multiple|"
+    r"ein(?:e|en)?|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|"
+    r"zwanzig|hundert|tausend|einige|mehrere)"
+    r"[\s\u00a0]*(?:secondes?|seconds?|sekunden?|minutes?|minuten?|"
+    r"heures?|hours?|stunden?|jours?|days?|tage[n]?|semaines?|weeks?|"
+    r"wochen?|mois|months?|monate[n]?|ans?|années?|years?|jahre[n]?|"
+    r"siècles?|centuries|jahrhunderte[n]?|h|hrs?|d)\b", re.I)
+
+
+def unmeasured_estimate_scope(prompt: str, user_context: str = "") -> bool:
+    """Abstain on explicit numerical scenarios or dependent requests.
+
+    No training throughput/workload is collected by this Gateway. User-supplied
+    numeric scenarios remain outside this conservative output contract; they
+    are not silently promoted to verified measurements.
+    """
+    return bool(compact_estimate_requested(prompt)
+                and not re.search(r"\d", prompt + "\n" + user_context)
+                and not re.search(r"\b(?:si|if|assuming|supposons|angenommen|wenn)\b",
+                                  prompt, re.I))
+
+
+def unmeasured_duration_defect(candidate: str) -> str | None:
+    """A narrow quantitative-claim check, not a general factual verifier.
+
+    In a standalone unknown-duration answer, even illustrative numerical time
+    ranges are excluded: the user did not supply a quantitative scenario.
+    """
+    text = re.sub(r"[*_\x60]", "", str(candidate or ""))
+    return ("hardware_duration_evidence_missing"
+            if _DURATION_QUANTITY.search(text) else None)
+
+
+UNKNOWN_ESTIMATE_INSTRUCTION = (
+    "DURATION EVIDENCE: UNKNOWN. No training workload or measured training "
+    "throughput is available. The answer must explicitly state that a reliable "
+    "duration cannot yet be calculated. Give no numerical time range or illustrative "
+    "duration. Explain the three approaches and the measurements required. "
+    "Do not infer the physical GPU from provider allocation. Finish concisely.\n\n"
+)
+
+
 def compact_retry_fits(*, remaining: float, tokens_per_second: Any,
                        first_token_ms: Any, requested_tokens: int) -> bool:
     """Admission estimate, never a promise of completion or extra authority."""

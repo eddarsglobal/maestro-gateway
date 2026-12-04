@@ -2378,6 +2378,7 @@ class GovernedDirectMissionRunner:
             from .hardware_context import (
                 instruction_for, training_planning_requested, training_known_defect,
                 compact_estimate_requested, compact_estimate_instruction, compact_retry_fits,
+                unmeasured_estimate_scope, unmeasured_duration_defect, UNKNOWN_ESTIMATE_INSTRUCTION,
             )
             hardware_context = (
                 instruction_for(prompt) if not structured_identity_slot_total
@@ -2436,6 +2437,7 @@ class GovernedDirectMissionRunner:
                 and not reference_context_requested(prompt)
                 and max_tokens >= 192
             )
+            duration_evidence_missing = False
             if compact_estimate:
                 # Keep the existing recent USER/conversation facts; replace only
                 # redundant generic instructions, never the caller's ceiling.
@@ -2451,6 +2453,9 @@ class GovernedDirectMissionRunner:
                 if recent:
                     transcript = "RECENT USER CONTEXT:\n" + recent + "\n\n" + transcript
                 base_instruction = transcript
+                duration_evidence_missing = unmeasured_estimate_scope(prompt, recent)
+                if duration_evidence_missing:
+                    hardware_context += UNKNOWN_ESTIMATE_INSTRUCTION
             stream_policy_token = MISSION_STREAM_POLICY.set(stream_policy)
 
             try:
@@ -3206,6 +3211,10 @@ class GovernedDirectMissionRunner:
                             defect = training_known_defect(candidate)
                             if defect:
                                 quality = QualityResult(False, defect, 0.0)
+                        if duration_evidence_missing and quality.accepted:
+                            defect = unmeasured_duration_defect(candidate)
+                            if defect:
+                                quality = QualityResult(False, defect, 0.0)
                         quality_reason = quality.reason
                         # G1 receipt only: record the evaluated decision per inference
                         # attempt; NEVER change the guard result or retry policy.
@@ -3299,6 +3308,23 @@ class GovernedDirectMissionRunner:
                             < MAX_QUALITY_RETRIES
                             and timeout_recoveries == 0
                         ):
+                            if quality.reason == "hardware_duration_evidence_missing":
+                                # Reuse the single existing retry, only if a short
+                                # same-resource response fits observed performance.
+                                if not compact_retry_fits(
+                                        remaining=mission_deadline - time.monotonic(),
+                                        tokens_per_second=metrics.get("tokens_per_second"),
+                                        first_token_ms=metrics.get("first_token_ms"),
+                                        requested_tokens=max_tokens):
+                                    from .quality_contract_failure import QualityContractFailure
+                                    raise QualityContractFailure(quality.reason, route_language)
+                                quality_retries += 1
+                                model_attempt_metrics[-1]["duration_evidence_retry"] = True
+                                transcript = compact_estimate_instruction(
+                                    prompt=prompt, language=route_language, retry=True)
+                                if recent:
+                                    transcript = "RECENT USER CONTEXT:\n" + recent + "\n\n" + transcript
+                                continue
                             if quality.reason in {"hardware_gpu_inventory_unverified",
                                                   "hardware_memory_architecture_unverified"}:
                                 # Avoid another long inference when the observed
