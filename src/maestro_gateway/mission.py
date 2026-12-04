@@ -2411,12 +2411,22 @@ class GovernedDirectMissionRunner:
             mission_deadline_token = MISSION_DEADLINE.set(mission_deadline)
             mission_cancel_token = MISSION_CANCEL.set(cancellation)
             foreground_token = MISSION_FOREGROUND.set(True)
-            stream_policy_token = MISSION_STREAM_POLICY.set(
-                stream_completion_policy(
-                    route_task, prompt, workspace_active=bool(active_workspace),
-                    max_tokens=max_tokens, direct_fast_lane=direct_fast_lane,
-                )
+            stream_policy = stream_completion_policy(
+                route_task, prompt, workspace_active=bool(active_workspace),
+                max_tokens=max_tokens, direct_fast_lane=direct_fast_lane,
             )
+            # One ordinary host-grounded answer, not workspace work, a private
+            # advisory, or a structured delivery. Existing completion semantics stay.
+            if (hardware_context and route_task == "normal" and not active_workspace
+                    and domain_council is None and not linguistic_revision_needed
+                    and stream_policy.get("mode") == "disabled"):
+                stream_policy["hardware_reasoning"] = True
+                hardware_context += (
+                    "For an ordinary estimation question, lead with the useful conclusion; "
+                    "prefer a concise complete explanation over repetition. "
+                    "Honor explicit requests for detail and all relevant facts.\n\n"
+                )
+            stream_policy_token = MISSION_STREAM_POLICY.set(stream_policy)
 
             try:
                 core_candidate = (
@@ -2656,9 +2666,23 @@ class GovernedDirectMissionRunner:
                                         and type(limit) in (int, float)
                                         and 0 <= elapsed <= 3600000
                                         and 0 < limit <= 300000):
+                                    chars = observation.get("generated_characters")
+                                    first = observation.get("first_token_ms")
+                                    progress_seen = observation.get("provider_progress_observed")
+                                    chars_label = str(chars) if type(chars) is int and chars >= 0 else "unknown"
+                                    first_label = (
+                                        f"{first:.0f}" if type(first) in (int, float)
+                                        and 0 <= first <= 300000 else "unknown"
+                                    )
+                                    progress_label = (
+                                        str(progress_seen).lower()
+                                        if type(progress_seen) is bool else "unknown"
+                                    )
                                     detail = (
                                         f" [phase={phase}; elapsed_ms={elapsed:.0f}; "
-                                        f"limit_ms={limit:.0f}; route={route_task}]"
+                                        f"limit_ms={limit:.0f}; route={route_task}; "
+                                        f"provider_progress={progress_label}; "
+                                        f"first_token_ms={first_label}; chars={chars_label}]"
                                     )
                                 raise RuntimeError(
                                     "Le modèle local unique a dépassé le délai autorisé. "

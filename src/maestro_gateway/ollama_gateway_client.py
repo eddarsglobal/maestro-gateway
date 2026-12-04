@@ -117,6 +117,16 @@ def _timeout_observation(*, started: float, now: float, effective_timeout: float
             "provider_progress_observed": received_chunk}
 
 
+def _effective_generation_timeout(*, configured: float, remaining: float,
+                                  foreground: bool, hardware_reasoning: bool,
+                                  explicit_timeout: bool) -> float:
+    """Use the existing mission envelope, never extend an explicit operator limit."""
+    if foreground and hardware_reasoning and not explicit_timeout:
+        # The mission owns the deadline. Keep time for its acceptance guard.
+        return min(240.0, max(0.0, remaining - 5.0))
+    return min(configured, remaining)
+
+
 def _adaptive_num_ctx(payload: dict[str, Any]) -> int | None:
     """Choose a conservative smaller KV context for local generation.
 
@@ -218,6 +228,9 @@ class GatewayOllamaClient(OllamaClient):
     STREAM_IDLE_SECONDS = 45.0
 
     def __init__(self, base_url: str = "http://127.0.0.1:11434", timeout: float | None = None):
+        self._explicit_timeout = (
+            timeout is not None or os.getenv("MAESTRO_OLLAMA_REQUEST_TIMEOUT") is not None
+        )
         if timeout is None:
             raw = os.getenv("MAESTRO_OLLAMA_REQUEST_TIMEOUT", "150")
             try:
@@ -368,7 +381,16 @@ class GatewayOllamaClient(OllamaClient):
         remaining = deadline - time.monotonic() if deadline is not None else self.timeout
         if remaining <= 0:
             raise TimeoutError("Governed mission wall-clock budget exhausted")
-        effective_timeout = min(self.timeout, remaining)
+        policy = MISSION_STREAM_POLICY.get()
+        effective_timeout = _effective_generation_timeout(
+            configured=self.timeout, remaining=remaining,
+            foreground=bool(MISSION_FOREGROUND.get()),
+            hardware_reasoning=(deadline is not None and isinstance(policy, dict)
+                                and policy.get("hardware_reasoning") is True),
+            explicit_timeout=self._explicit_timeout,
+        )
+        if effective_timeout <= 0:
+            raise TimeoutError("Governed mission acceptance reserve reached")
         conn = connector(parsed.hostname, parsed.port, timeout=effective_timeout)
         expired = threading.Event()
         closed = threading.Event()
@@ -376,6 +398,8 @@ class GatewayOllamaClient(OllamaClient):
         started = time.monotonic()
         progress = [started]
         received_chunk = [False]
+        character_count = 0
+        first_token_ms: float | None = None
         # Cold-start models may take much longer to load than to emit a token.
         # After data starts arriving, an idle stream should fail sooner.
         first_progress_limit = min(self.FIRST_PROGRESS_SECONDS, effective_timeout)
@@ -383,12 +407,17 @@ class GatewayOllamaClient(OllamaClient):
         # Closing the transport wakes a blocked read even when the server
         # periodically sends data, unlike urllib's inactivity timeout.
         def record_timeout() -> None:
-            MISSION_STREAM_METRICS.set(_timeout_observation(
+            observation = _timeout_observation(
                 started=started, now=time.monotonic(),
                 effective_timeout=effective_timeout, received_chunk=received_chunk[0],
                 progress_at=progress[0], first_progress_limit=first_progress_limit,
                 progress_idle_limit=progress_idle_limit,
-            ))
+            )
+            observation.update(
+                generated_characters=character_count,
+                first_token_ms=first_token_ms,
+            )
+            MISSION_STREAM_METRICS.set(observation)
 
         def abort() -> None:
             expired.set()
@@ -437,11 +466,9 @@ class GatewayOllamaClient(OllamaClient):
                     + error_body.decode("utf-8", errors="replace")[:500]
                 )
             fragments: list[str] = []
-            character_count = 0
             last_progress_at = 0.0
             final: dict[str, Any] | None = None
             total_bytes = 0
-            first_token_ms: float | None = None
             early_stopped = False
             stream_policy = MISSION_STREAM_POLICY.get()
             # readline() blocks on partial lines; socket shutdown by watchdog
