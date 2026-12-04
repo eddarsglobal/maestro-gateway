@@ -3,8 +3,8 @@
 Official numbered distribution update journal and consumer adoption protocol.
 
 MASTER: https://github.com/eddarsglobal/AGENTIQUE-AI (repository ID 1475905692; canonical branch main).
-Distribution: 1.1.0
-Latest update: UPDATE-0001
+Distribution: 1.2.0
+Latest update: UPDATE-0002
 Journal format: 1
 
 ## Mandatory update protocol
@@ -56,3 +56,33 @@ New Git requirements: inspect/reuse branches, prevent drift and proliferation, i
 ### Bootstrap for projects already using AGENTIQUE AI
 
 Existing copies predate this journal and cannot discover a rule they have never received. At the next authorized project entry, the agent or existing host entry mechanism must be explicitly instructed once to follow this official UPDATE.md protocol. Check current local adoption provenance, retrieve the exact official revision containing UPDATE-0001, migrate the files above and verify the actual entry path. Thereafter perform mandatory discovery on every specified lifecycle event. For fresh adoption, record the official revision and applicable applied entries after instantiating the current documents; do not replay obsolete migrations. Do not overwrite another project's personalized documents or claim all existing projects updated from a MASTER publication alone.
+
+## UPDATE-0002 — Adaptive Agentic Execution, Dynamic Autonomy & Performance Intelligence
+
+- Distribution version: 1.1.0 -> 1.2.0
+- Predecessor MASTER commit: 167b667073d825695f889a9fb51a3de57e30ac21
+- Date: 2026-12-04
+- Scope: close identified gaps in existing agentic execution policies; no new engine, approval layer, mandatory file or runtime dependency.
+- Inspiration: user-provided December 2026 report on ChatGPT Work, especially bounded autonomy, tool controls, verification and outcome metrics. These are provider-independent adaptations, not a reconstruction of proprietary prompts or a claim of equivalent runtime capabilities.
+
+### Changed files and consumer migration
+
+| Path | Previous version | New version | Consumer action |
+| --- | --- | --- | --- |
+| AI_SPEC.md | 1.3.0 | 1.4.0 | Replace intact universal copy; append SPEC-259–262 (dynamic scope, inherited delegation/stop, binding limits, uncertain effects). Preserve SPEC-001–258. |
+| AI_CODING.md | 1.0.0 | 1.1.0 | Replace intact copy; refine existing CODING-018 and CODING-022 methods for actual tool mediation and artifact acceptance. No new method or rule IDs. |
+| AI_REASONING.md | 1.0.0 | 1.1.0 | Replace intact copy; refine REASON-056 for direct/downstream effects and adapt effort through existing scale. |
+| AI_OPTIMIZATION.md | 1.0.0 | 1.1.0 | Replace intact copy; refine OPT-097 and OPT-150, add MET-17–21 to existing optional metric catalog. No mandatory instrumentation. |
+| templates/AGENTS.md | 1.3.0 | 1.4.0 | Migrate the scoped added paragraph immediately before ## 5. Environment; preserve personalized content. Also reconcile adopted version references. |
+| templates/CONTEXT.md | 1.0.1 | 1.1.0 | Migrate the scoped added paragraph immediately before ## 13. Blockers; preserve personalized content.  |
+| templates/CAPABILITIES.md | 1.0.0 | 1.1.0 | Migrate the scoped added paragraph immediately before ## 9. Capability discovery; preserve personalized content.  |
+| templates/ENVIRONMENT.md | 1.0.1 | 1.1.0 | Migrate the scoped added paragraph immediately before ## 9. Intelligent storage; preserve personalized content.  |
+| templates/BUREAU.md | 1.0.0 | 1.1.0 | Migrate the scoped added paragraph immediately before ## 13. RoadMap amendment; preserve personalized content.  |
+| templates/STATE.md | 1.0.1 | 1.1.0 | Migrate the scoped added paragraph immediately before ## 20. Blockers; preserve personalized content. Only if adopted or mapped to an existing equivalent. |
+| templates/TESTING.md | 1.0.1 | 1.1.0 | Migrate the scoped added paragraph immediately before ## 23. Guardian; preserve personalized content. Only if adopted or mapped to an existing equivalent. |
+| README.md | 1.1.0 | 1.2.0 | MASTER index only. |
+| UPDATE.md | UPDATE-0001 | UPDATE-0002 | Retain verified journal; apply existing Sections A–D and record actual adoption. |
+
+### Non-duplication and adoption boundaries
+
+Existing consent, security, adaptive reasoning levels, tool discovery, model selection, budget controls, selective testing, Git branch lifecycle, context recovery and mandatory entry update discovery remain applicable. The update adds specific missing execution semantics, not an eight-stage mandatory approval workflow. Use actual host capabilities only. No agent, scheduler, telemetry, runtime service, extra review or new consent stage is required solely by this update. Do not install or activate any product, connect an external service or modify MASTER from a consumer. Use the existing adoption protocol in order (including UPDATE-0001 if pending); migrate only applicable clauses, preserve verified prior work and project-specific records, and keep optional STATE and TESTING optional. Record actual update adoption and local/remote synchronization separately.

@@ -1,17 +1,17 @@
 <spec>
   <identity>
     <name>AI_OPTIMIZATION</name>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <title>Universal Computational, Resource &amp; Execution Optimization</title>
     <edition>Maximum Useful Performance &amp; Minimum Necessary Resources</edition>
     <language>en</language>
     <status>CANDIDATE_FOR_USER_ADOPTION</status>
-    <inventory categories="28" mandatory_rules="191" supreme_rules="12" optimization_methods="32" metric_dimensions="16"/>
+    <inventory categories="28" mandatory_rules="191" supreme_rules="12" optimization_methods="32" metric_dimensions="21"/>
   </identity>
   <purpose>Maximize useful, verified outcomes per unit of relevant time, computation, memory, network, energy, tokens, monetary cost and human effort. Eliminate unnecessary work before accelerating necessary work. Preserve all mandatory protections, functional requirements and actual authority.</purpose>
   <applicability>
     <scope>All authorized AI agent reasoning, software engineering, tool use, execution, computation and resource allocation, independent of provider, hardware, model, platform and architecture.</scope>
-    <activation>Apply when supplied as an authorized instruction. AI_SPEC.md V1.1.0 governs behavior and authority; AI_CODING.md V1.0.0 governs software engineering; AI_REASONING.md V1.0.0 governs reasoning and epistemic quality. This specification complements them.</activation>
+    <activation>Apply when supplied as an authorized instruction. The adopted AI_SPEC.md governs behavior and authority; the adopted AI_CODING.md governs software engineering; the adopted AI_REASONING.md governs reasoning and epistemic quality. This specification complements them.</activation>
     <normative_interpretation>Numbered rules are mandatory when applicable, subject to AI_SPEC.md authority and exception policies. Methods and metrics are selectable guidance, not compulsory operations, new governance stages or required telemetry. Do not invent missing infrastructure, hardware, budget, storage or capabilities.</normative_interpretation>
     <capability_boundary>This specification expresses behavioral requirements, not an installed optimizer, scheduler, hardware controller, financial authority, runtime integration or guarantee of resource savings. Use supported capabilities truthfully. Publication alone does not activate or enforce it.</capability_boundary>
   </applicability>
@@ -49,6 +49,11 @@
     <metric id="MET-14" name="TAIL_LATENCY">Relevant latency percentile from an adequate sample.</metric>
     <metric id="MET-15" name="TASK_SUCCESS">Fraction of tasks meeting unchanged acceptance requirements.</metric>
     <metric id="MET-16" name="QUALITY_AND_SECURITY">Required correctness, integrity, privacy and safety outcomes; no offset by savings.</metric>
+    <metric id="MET-17" name="FIRST_PASS_ACCEPTANCE">Tasks with a delivered result accepted at first applicable review divided by tasks with a completed first review; report the sample, exclusions and pending reviews.</metric>
+    <metric id="MET-18" name="REWORK">Actual correction iterations per scoped outcome; distinguish avoidable defects from authorized requirement changes.</metric>
+    <metric id="MET-19" name="AUTONOMY_INCIDENTS">Observed out-of-scope actions, limit breaches, false completion and related control failures; report count, scope, observation coverage and relevant denominator when available. No observed incident is not proof of zero risk.</metric>
+    <metric id="MET-20" name="REGRESSIONS">Observed regressions within comparable verified scope; distinguish new regressions from pre-existing failures.</metric>
+    <metric id="MET-21" name="INTEGRATION_DEBT">Outstanding eligible integrations or reviews, their age and scope when available; use existing Git evidence.</metric>
     <formula name="resource_reduction_percent" applicability="positive comparable baseline">100 * (baseline_usage - candidate_usage) / baseline_usage</formula>
     <formula name="latency_speedup" applicability="positive comparable durations">baseline_duration / candidate_duration</formula>
     <formula name="cost_per_qualified_success" applicability="nonzero qualified success count">total_scoped_cost / qualified_success_count</formula>
@@ -222,7 +227,7 @@
       <rule id="OPT-096" mandatory="true">Do not weaken transport security, certificate validation, authentication or privacy to accelerate transfers.</rule>
     </category>
     <category name="api_and_tool_efficiency">
-      <rule id="OPT-097" mandatory="true">Select tools that directly advance the objective using actual available capabilities and permissions.</rule>
+      <rule id="OPT-097" mandatory="true">Select tools that directly advance the objective using actual available capabilities and permissions. Prefer the least costly adequate authorized tool and access scope; account for actual operation support, target environment, trust boundary, side effects, current readiness and verification needs. Do not switch provider or add a connector solely to optimize a task without applicable authority.</rule>
       <rule id="OPT-098" mandatory="true">Prefer an existing accurate result over a redundant call when its scope and freshness remain adequate.</rule>
       <rule id="OPT-099" mandatory="true">Batch independent low-risk queries when supported; keep dependent operations in the correct order.</rule>
       <rule id="OPT-100" mandatory="true">Request precise fields, pages or ranges; paginate when necessary for completeness.</rule>
@@ -289,7 +294,7 @@
       <rule id="OPT-147" mandatory="true">Compare feasible configurations on cost per successful qualified result, not just hourly rates or cost per token.</rule>
       <rule id="OPT-148" mandatory="true">Respect hard spending limits and required pre-purchase or rental confirmation; a forecast is not financial authorization.</rule>
       <rule id="OPT-149" mandatory="true">Use read-only estimates when spend is not authorized; do not fund accounts, place orders or provision billable resources.</rule>
-      <rule id="OPT-150" mandatory="true">Monitor actual consumption when supported and permitted; stop task-owned billable operations within authorized limits.</rule>
+      <rule id="OPT-150" mandatory="true">Monitor actual consumption when supported and permitted; stop task-owned billable operations within authorized limits. Before an action that could exceed a binding cost, time or resource limit, use available accounting and a conservative estimate; do not begin an operation whose required limits cannot be established or safely respected. Reconcile pending charges and in-flight work at checkpoints; disclose unobservable usage instead of claiming enforced limits. Apply AI_SPEC bounded execution rules.</rule>
       <rule id="OPT-151" mandatory="true">Report estimated and actual costs separately and disclose unmeasured charges or price uncertainty.</rule>
     </category>
     <category name="latency_and_throughput">
