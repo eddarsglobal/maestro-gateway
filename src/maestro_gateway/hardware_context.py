@@ -7,6 +7,7 @@ sampled only for relevant requests with a short TTL. Unknown is not zero.
 from __future__ import annotations
 
 import http.client
+import math
 import os
 import platform
 import re
@@ -223,9 +224,56 @@ def render_training_plan(facts: dict[str, Any], *, today: date | None = None) ->
         "(3) training from scratch. No unconditional duration, maximum parameter count, "
         "GPU requirement or technology forecast from these observations. "
         "For timing, state missing workload and measured speed; training time = training tokens / measured training tokens per second. "
-        "Respect local-only scope. For an ordinary question prefer about 100-140 words, "
-        "but honor explicit requests for detail.\n\n"
+        "Respect local-only scope. For an ordinary question give the conclusion first, "
+        "then three short options and the missing measurement; omit introductions, "
+        "repetitions and speculative forecasts. Honor explicit requests for detail.\n\n"
     )
+
+
+_ESTIMATE_QUESTION = re.compile(
+    r"^\s*(?:combien de temps\b|how long\b|wie lange\b)", re.I)
+_ESTIMATE_DETAIL = re.compile(
+    r"\b(?:d[eé]tail\w*|exhausti\w*|approfond\w*|detailed|comprehensive|"
+    r"exactement|exactly|uniquement|only|format|tableau|table|phrases?|"
+    r"sentences?|paragraph\w*|mots|words|pr[eé]c[eé]dent\w*|previous|"
+    r"comme avant|as before|ci-dessus|above|selon|based on|d['’]apr[eè]s)\b", re.I)
+
+
+def compact_estimate_requested(prompt: str) -> bool:
+    """Only short standalone estimate questions, not explicit output contracts."""
+    value = str(prompt or "").strip()
+    return bool(training_planning_requested(value) and len(value) <= 240
+                and value.endswith("?") and value.count("?") == 1
+                and "\n" not in value and _ESTIMATE_QUESTION.search(value)
+                and not _ESTIMATE_DETAIL.search(value))
+
+
+def compact_estimate_instruction(*, prompt: str, language: str, retry: bool = False) -> str:
+    # The answer remains model-generated. This is a soft effort target, not a
+    # reduced output ceiling or a predetermined answer.
+    return (
+        f"Answer in {language}. Give a direct, complete answer in about "
+        + ("45-65" if retry else "60-85")
+        + " words, without a preamble or a second conclusion. "
+        "Distinguish improvement without training, fine-tuning, and training "
+        "from scratch; identify the measurement needed for a reliable estimate. "
+        "Do not invent hardware or dates. Stop when the answer is complete.\n"
+        "CURRENT USER REQUEST:\n" + prompt
+    )
+
+
+def compact_retry_fits(*, remaining: float, tokens_per_second: Any,
+                       first_token_ms: Any, requested_tokens: int) -> bool:
+    """Admission estimate, never a promise of completion or extra authority."""
+    if type(tokens_per_second) not in (int, float) or not math.isfinite(tokens_per_second) or tokens_per_second <= 0:
+        return False
+    if type(first_token_ms) not in (int, float) or not math.isfinite(first_token_ms) or first_token_ms < 0:
+        return False
+    if not math.isfinite(remaining) or requested_tokens < 192:
+        return False
+    # Conservative reserve for first-token latency, 192 generated tokens
+    # (including possible reasoning), variance, and final acceptance.
+    return remaining >= first_token_ms / 1000 + 1.25 * 192 / tokens_per_second + 5
 
 
 # A deliberately narrow known-defect screen, not semantic certification.

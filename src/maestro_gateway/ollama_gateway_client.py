@@ -399,6 +399,7 @@ class GatewayOllamaClient(OllamaClient):
         progress = [started]
         received_chunk = [False]
         character_count = 0
+        thinking_character_count = 0
         first_token_ms: float | None = None
         # Cold-start models may take much longer to load than to emit a token.
         # After data starts arriving, an idle stream should fail sooner.
@@ -415,6 +416,7 @@ class GatewayOllamaClient(OllamaClient):
             )
             observation.update(
                 generated_characters=character_count,
+                thinking_characters=thinking_character_count,
                 first_token_ms=first_token_ms,
             )
             MISSION_STREAM_METRICS.set(observation)
@@ -509,6 +511,10 @@ class GatewayOllamaClient(OllamaClient):
                     raise OllamaHTTPError("Ollama generation error: " + str(event["error"])[:500])
                 progress[0] = time.monotonic()
                 received_chunk[0] = True
+                # Observe exposed thinking separately; never retain its content.
+                thinking = event.get("thinking")
+                if isinstance(thinking, str):
+                    thinking_character_count += len(thinking)
                 part = event.get("response")
                 if isinstance(part, str) and part:
                     if first_token_ms is None:
@@ -555,6 +561,7 @@ class GatewayOllamaClient(OllamaClient):
                 "transport_wall_ms": wall_ms,
                 "decode_after_first_ms": decode_after_first_ms,
                 "generated_characters": len(text),
+                "thinking_characters": thinking_character_count,
                 "stream_fragments": len(fragments),
                 "characters_per_second_after_first": (
                     round(len(text) / active_seconds, 3) if active_seconds else None

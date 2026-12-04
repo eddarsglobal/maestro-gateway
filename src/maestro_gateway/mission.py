@@ -2375,7 +2375,10 @@ class GovernedDirectMissionRunner:
             )
             # Read-only facts enter only relevant ordinary model requests.
             # Exact/structured output and deterministic Core contracts are untouched.
-            from .hardware_context import instruction_for, training_planning_requested, training_known_defect
+            from .hardware_context import (
+                instruction_for, training_planning_requested, training_known_defect,
+                compact_estimate_requested, compact_estimate_instruction, compact_retry_fits,
+            )
             hardware_context = (
                 instruction_for(prompt) if not structured_identity_slot_total
                 and not direct_fast_lane and identity_fact_instruction is None
@@ -2427,6 +2430,27 @@ class GovernedDirectMissionRunner:
                     "prefer a concise complete explanation over repetition. "
                     "Honor explicit requests for detail and all relevant facts.\n\n"
                 )
+            compact_estimate = bool(
+                hardware_training_plan and stream_policy.get("hardware_reasoning") is True
+                and compact_estimate_requested(prompt)
+                and not reference_context_requested(prompt)
+                and max_tokens >= 192
+            )
+            if compact_estimate:
+                # Keep the existing recent USER/conversation facts; replace only
+                # redundant generic instructions, never the caller's ceiling.
+                # For this standalone estimate retain prior USER constraints,
+                # not earlier unverified model estimates or duplicate prompts.
+                recent = compact_recent_context(
+                    [item for item in previous_messages
+                     if item.get("role") == "user"
+                     and str(item.get("content") or "").strip() != prompt.strip()],
+                    route_task, prompt=prompt,
+                )
+                transcript = compact_estimate_instruction(prompt=prompt, language=route_language)
+                if recent:
+                    transcript = "RECENT USER CONTEXT:\n" + recent + "\n\n" + transcript
+                base_instruction = transcript
             stream_policy_token = MISSION_STREAM_POLICY.set(stream_policy)
 
             try:
@@ -2743,6 +2767,7 @@ class GovernedDirectMissionRunner:
                                 "transport_wall_ms",
                                 "decode_after_first_ms",
                                 "generated_characters",
+                                "thinking_characters",
                                 "stream_fragments",
                                 "characters_per_second_after_first",
                                 "early_completion",
@@ -2800,6 +2825,7 @@ class GovernedDirectMissionRunner:
                             "transport_wall_ms": metrics.get("transport_wall_ms"),
                             "decode_after_first_ms": metrics.get("decode_after_first_ms"),
                             "generated_characters": metrics.get("generated_characters"),
+                            "thinking_characters": metrics.get("thinking_characters"),
                             "stream_fragments": metrics.get("stream_fragments"),
                             "characters_per_second_after_first": metrics.get("characters_per_second_after_first"),
                             "early_completion": metrics.get("early_completion"),
@@ -3238,10 +3264,33 @@ class GovernedDirectMissionRunner:
                         # fail-closed delivery but do not promote/quarantine a
                         # model or burn another generation attempt for this cause.
                         if not quality.accepted and not quality_retry_allowed(quality.reason):
+                            # One compact same-resource attempt ONLY when actual
+                            # observed performance fits the existing deadline.
+                            # No delivery of the rejected text or new token ceiling.
+                            if (compact_estimate and quality_retries < MAX_QUALITY_RETRIES
+                                    and timeout_recoveries == 0
+                                    and compact_retry_fits(
+                                        remaining=mission_deadline - time.monotonic(),
+                                        tokens_per_second=metrics.get("tokens_per_second"),
+                                        first_token_ms=metrics.get("first_token_ms"),
+                                        requested_tokens=max_tokens)):
+                                quality_retries += 1
+                                model_attempt_metrics[-1]["compact_same_model_retry"] = True
+                                transcript = compact_estimate_instruction(
+                                    prompt=prompt, language=route_language, retry=True)
+                                if recent:
+                                    transcript = "RECENT USER CONTEXT:\n" + recent + "\n\n" + transcript
+                                continue
+                            # Numeric evidence only; never expose model text or identifiers.
+                            def count_label(value):
+                                return str(value) if type(value) is int and value >= 0 else "unknown"
                             raise RuntimeError(
                                 "Response generation exhausted its configured token "
                                 f"budget ({max_tokens}); incomplete text was not "
-                                "delivered and cross-model retry was suppressed."
+                                "delivered and cross-model retry was suppressed. "
+                                f"[generated_tokens={count_label(metrics.get('generated_tokens'))}; "
+                                f"visible_chars={count_label(metrics.get('generated_characters'))}; "
+                                f"thinking_chars={count_label(metrics.get('thinking_characters'))}]"
                             )
 
                         if (
