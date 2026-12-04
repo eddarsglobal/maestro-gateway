@@ -2373,6 +2373,14 @@ class GovernedDirectMissionRunner:
                 if structured_identity_slot_total
                 else (identity_fact_instruction or base_instruction)
             )
+            # Read-only facts enter only relevant ordinary model requests.
+            # Exact/structured output and deterministic Core contracts are untouched.
+            from .hardware_context import instruction_for
+            hardware_context = (
+                instruction_for(prompt) if not structured_identity_slot_total
+                and not direct_fast_lane and identity_fact_instruction is None
+                and not deterministic_without_model else ""
+            )
             response = None
             output = ""
             error: str | None = None
@@ -2466,7 +2474,7 @@ class GovernedDirectMissionRunner:
                             domain_request = IntelligenceRequest(
                                 task_id=mission.task_id,
                                 capability=IntelligenceCapability.DIRECT,
-                                instruction=_maestro_identity_instruction(domain_instruction),
+                                instruction=_maestro_identity_instruction(hardware_context + domain_instruction),
                                 max_tokens=min(max_tokens, 224),
                                 execution_profile=local_execution_profile(
                                     route_task, quality_retry=0,
@@ -2558,7 +2566,7 @@ class GovernedDirectMissionRunner:
                             capability=(
                                 IntelligenceCapability.DIRECT
                             ),
-                            instruction=_maestro_identity_instruction(transcript),
+                            instruction=_maestro_identity_instruction(hardware_context + transcript),
                             max_tokens=(
                                 min(max_tokens, 96)
                                 if structured_identity_slot_total

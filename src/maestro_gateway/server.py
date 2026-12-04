@@ -2944,6 +2944,13 @@ def main() -> int:
         # Empty provider load only; no autonomous inference or user turn.
         from .startup_warmup import prepare_startup
         prepare_startup(server.core)
+        from .hardware_context import prepare_hardware_context
+        try:
+            prepare_hardware_context()
+            print("HARDWARE_CONTEXT=PREPARED", flush=True)
+        except Exception:
+            # Observation is not startup authority or an admission dependency.
+            print("HARDWARE_CONTEXT=UNAVAILABLE", flush=True)
         server.serve_forever(
             poll_interval=0.25
         )
