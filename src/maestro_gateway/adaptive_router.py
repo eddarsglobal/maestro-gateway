@@ -147,6 +147,12 @@ def classify_request(prompt: str, *, workspace_active: bool = False,
     # do not silently demote it to the minimal quick-response class.
     if lexical_prompt != prompt:
         return "normal"
+    # R6 FIX1: technical questions about the actual host require the ordinary
+    # explanation budget even when phrased in fewer than 22 words.
+    # This predicate is pure; classification never samples hardware.
+    from .hardware_context import relevant as hardware_context_relevant
+    if hardware_context_relevant(prompt):
+        return "normal"
     words = prompt.split()
     if len(prompt) <= 160 and len(words) <= 22:
         return "quick"

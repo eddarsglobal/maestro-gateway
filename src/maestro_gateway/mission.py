@@ -2645,9 +2645,25 @@ class GovernedDirectMissionRunner:
                                          or "deadline" in str(exc).lower())
                             # S1: no timeout failover to a second model.
                             if timed_out:
+                                observation = current_stream_metrics()
+                                phase = observation.get("timeout_phase")
+                                elapsed = observation.get("timeout_wall_ms")
+                                limit = observation.get("effective_timeout_ms")
+                                detail = ""
+                                if (phase in {"absolute_budget", "first_progress",
+                                              "stream_idle", "transport_timeout"}
+                                        and type(elapsed) in (int, float)
+                                        and type(limit) in (int, float)
+                                        and 0 <= elapsed <= 3600000
+                                        and 0 < limit <= 300000):
+                                    detail = (
+                                        f" [phase={phase}; elapsed_ms={elapsed:.0f}; "
+                                        f"limit_ms={limit:.0f}; route={route_task}]"
+                                    )
                                 raise RuntimeError(
                                     "Le modèle local unique a dépassé le délai autorisé. "
                                     "Aucun basculement vers un autre modèle n'est effectué."
+                                    + detail
                                 ) from exc
                             raise
                         resource_calls += 1

@@ -99,6 +99,24 @@ def current_stream_metrics() -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
 
 
+def _timeout_observation(*, started: float, now: float, effective_timeout: float,
+                         received_chunk: bool, progress_at: float,
+                         first_progress_limit: float, progress_idle_limit: float) -> dict[str, Any]:
+    """Numeric, content-free evidence; no prompt, model identifier or output."""
+    elapsed = max(0.0, now - started)
+    if elapsed >= effective_timeout:
+        phase = "absolute_budget"
+    elif not received_chunk and elapsed >= first_progress_limit:
+        phase = "first_progress"
+    elif received_chunk and now - progress_at >= progress_idle_limit:
+        phase = "stream_idle"
+    else:
+        phase = "transport_timeout"
+    return {"timeout_phase": phase, "timeout_wall_ms": round(elapsed * 1000, 3),
+            "effective_timeout_ms": round(effective_timeout * 1000, 3),
+            "provider_progress_observed": received_chunk}
+
+
 def _adaptive_num_ctx(payload: dict[str, Any]) -> int | None:
     """Choose a conservative smaller KV context for local generation.
 
@@ -364,6 +382,14 @@ class GatewayOllamaClient(OllamaClient):
         progress_idle_limit = min(self.STREAM_IDLE_SECONDS, effective_timeout)
         # Closing the transport wakes a blocked read even when the server
         # periodically sends data, unlike urllib's inactivity timeout.
+        def record_timeout() -> None:
+            MISSION_STREAM_METRICS.set(_timeout_observation(
+                started=started, now=time.monotonic(),
+                effective_timeout=effective_timeout, received_chunk=received_chunk[0],
+                progress_at=progress[0], first_progress_limit=first_progress_limit,
+                progress_idle_limit=progress_idle_limit,
+            ))
+
         def abort() -> None:
             expired.set()
             try:
@@ -521,7 +547,9 @@ class GatewayOllamaClient(OllamaClient):
                 raise MissionCancelledError("Ollama generation cancelled") from exc
             # The socket's own deadline may fire a moment BEFORE our watchdog
             # timer marks `expired`. Both indicate a timed-out model request.
-            # Preserve that exception type so bounded AUTO recovery can run.
+            # Preserve the exception type and the numeric evidence before
+            # the mission reports a bounded failure.
+            record_timeout()
             raise TimeoutError("Ollama generation exceeded wall-clock deadline") from exc
         except (OSError, http.client.HTTPException) as exc:
             if cancellation is not None and cancellation.is_set():
@@ -529,6 +557,7 @@ class GatewayOllamaClient(OllamaClient):
             if cancellation is not None and cancellation.is_set():
                 raise MissionCancelledError("Ollama generation cancelled")
             if expired.is_set():
+                record_timeout()
                 raise TimeoutError("Ollama generation exceeded wall-clock deadline") from exc
             raise OllamaHTTPError(f"Ollama transport failure: {exc}") from exc
         finally:
