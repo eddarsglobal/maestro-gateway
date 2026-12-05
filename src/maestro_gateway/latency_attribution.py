@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 import statistics
 from typing import Any
 
@@ -62,3 +63,59 @@ def native_advisory_allowed(*, performance_domain: bool, self_knowledge: bool,
     return (performance_domain and self_knowledge
             and summary.get("scope") == "same_route_language"
             and summary.get("phase_samples", 0) >= 2)
+
+
+# Explicit local measurement diagnostics, not general optimization or external
+# research. Missing observations cannot be supplied by another model pass.
+_MEASUREMENT = re.compile(r"\b(?:mesur\w*|observations?|m[ée]triques?|measure\w*|metrics?|telemetr\w*|mess\w*)\b", re.I)
+_PHASES = (
+    re.compile(r"\b(?:chargement|load(?:ing)?|modellladen)\b", re.I),
+    re.compile(r"\b(?:contexte|context|kontext|prefill|prompt evaluation|[ée]valuation du prompt)\b", re.I),
+    re.compile(r"\b(?:d[ée]cod\w*|decod\w*|dekod\w*)\b", re.I),
+    re.compile(r"\b(?:non attribu[ée]\w*|unattributed|unaccounted|nicht zugeordnet)\b", re.I),
+)
+_EXTERNAL_REVIEW = re.compile(r"\b(?:ind[ée]pendant\w*|independent|expert externe|external expert|web|internet|documentation officielle|official documentation|benchmark externe|external benchmark)\b", re.I)
+
+
+def phase_diagnostic_requested(prompt: str) -> bool:
+    value = str(prompt or "")
+    return bool(_MEASUREMENT.search(value) and not _EXTERNAL_REVIEW.search(value)
+                and sum(bool(p.search(value)) for p in _PHASES) >= 2)
+
+
+def native_diagnostic_mode(*, self_knowledge: bool, ordinary_scope: bool,
+                           performance_or_no_domain: bool, prompt: str) -> bool:
+    return bool(self_knowledge and ordinary_scope and performance_or_no_domain
+                and phase_diagnostic_requested(prompt))
+
+
+def native_answer_budget(*, task: str, self_knowledge: bool,
+                         ordinary_scope: bool, stream_mode: str) -> bool:
+    """Align the main normal/complex self-knowledge answer, never the advisory."""
+    return bool(task in {"normal", "complex"} and self_knowledge
+                and ordinary_scope and stream_mode == "disabled")
+
+
+def diagnostic_advisory_status(*, performance_domain: bool, diagnostic: bool,
+                               previously_allowed: bool, prompt: str = "") -> str | None:
+    if not performance_domain or _EXTERNAL_REVIEW.search(prompt):
+        return None
+    if previously_allowed:
+        return "native_phase_evidence_used"
+    if diagnostic:
+        return "native_phase_diagnostic_limited_evidence"
+    return None
+
+
+def render_phase_diagnostic(summary: dict[str, Any]) -> str:
+    scope = ("same route and language" if summary.get("scope") == "same_route_language"
+             else "mixed routes, not matched" if summary.get("samples", 0)
+             else "no eligible history")
+    return (
+        "LOCAL INFERENCE DIAGNOSTIC (historical observations; scope: " + scope + "). "
+        + phase_guidance(summary)
+        + "Report measured shares or explicitly say unavailable. Give only the requested "
+          "actionable priorities, with conditions if evidence is missing. Do not invent "
+          "percentages, a bottleneck, or completed optimizations. No repeated conclusion. "
+          "Honor explicit detail and language requirements.\n\n"
+    )

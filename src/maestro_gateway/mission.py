@@ -2386,13 +2386,26 @@ class GovernedDirectMissionRunner:
                 soft_token_target, record as record_native_performance,
             )
             from .model_qualification import verified_version
-            from .latency_attribution import native_advisory_allowed
+            from .latency_attribution import (
+                native_advisory_allowed, native_diagnostic_mode, native_answer_budget,
+                diagnostic_advisory_status, render_phase_diagnostic,
+            )
             self_knowledge_active = bool(
                 resource_id and not active_workspace and not structured_identity_slot_total
                 and not direct_fast_lane and identity_fact_instruction is None
                 and not deterministic_without_model
                 and not linguistic_revision_requested(prompt, route_language)
                 and operational_self_requested(prompt))
+            native_ordinary_scope = bool(
+                not active_workspace and not capability_question and not permission_question
+                and not reference_context_requested(prompt)
+                and not structured_identity_slot_total and not direct_fast_lane
+                and identity_fact_instruction is None
+                and not linguistic_revision_requested(prompt, route_language))
+            native_phase_diagnostic = native_diagnostic_mode(
+                self_knowledge=self_knowledge_active, ordinary_scope=native_ordinary_scope,
+                performance_or_no_domain=(domain_council is None or domain_council is CouncilId.PR),
+                prompt=prompt)
             native_summary = {"samples": 0}
             adaptive_soft_target = None
             hardware_context = (
@@ -2406,7 +2419,9 @@ class GovernedDirectMissionRunner:
                 native_summary = summary_for(
                     resource_id, verified_version(resource_id), route_task,
                     route_language, allow_mixed=True)
-                hardware_context += render_self_knowledge(native_summary)
+                hardware_context += (render_phase_diagnostic(native_summary)
+                                     if native_phase_diagnostic
+                                     else render_self_knowledge(native_summary))
             hardware_training_plan = bool(hardware_context and not self_knowledge_active
                                           and training_planning_requested(prompt))
             response = None
@@ -2522,29 +2537,35 @@ class GovernedDirectMissionRunner:
                 else:
                     adapter = registry.adapter(resource_id)
                     domain_review_status = "not_requested"
-                    if native_advisory_allowed(
+                    native_review = diagnostic_advisory_status(
+                        performance_domain=domain_council is CouncilId.PR,
+                        diagnostic=native_phase_diagnostic, prompt=prompt,
+                        previously_allowed=native_advisory_allowed(
                             performance_domain=domain_council is CouncilId.PR,
-                            self_knowledge=(self_knowledge_active and not capability_question
-                                            and not permission_question
-                                            and not reference_context_requested(prompt)),
-                            summary=native_summary):
+                            self_knowledge=self_knowledge_active and native_ordinary_scope,
+                            summary=native_summary))
+                    if native_review is not None:
                         # Reuse actual paired numeric observations instead of a
                         # redundant, unverified second inference by the same model.
                         # The main answer and all AY/TX checks still run.
-                        domain_review_status = "native_phase_evidence_used"
+                        domain_review_status = native_review
+                        phase_count = native_summary.get("phase_samples", 0)
                         kernel.succeed_dag_node(mission, "domain-advisory", {
-                            "local_numeric_evidence": True, "model_called": False,
-                            "phase_samples": native_summary["phase_samples"],
+                            "local_numeric_evidence": phase_count > 0, "model_called": False,
+                            "phase_samples": phase_count,
+                            "matched_phase_evidence_sufficient": native_review == "native_phase_evidence_used",
                             "verified_sources": False,
                         })
                         kernel.add_evidence(Evidence(
                             task_id=mission.task_id, council=domain_council,
                             kind=EvidenceKind.TEST_RESULT,
-                            claim="Paired historical provider phase observations; no causal certification",
+                            claim="Local phase diagnostic evaluated; evidence availability recorded, no causal certification",
                             payload={
-                                "phase_samples": native_summary["phase_samples"],
-                                "phase_shares_pct": native_summary["phase_shares_pct"],
-                                "observed_majority_phase": native_summary["observed_majority_phase"],
+                                "phase_samples": phase_count,
+                                "phase_shares_pct": native_summary.get("phase_shares_pct"),
+                                "observed_majority_phase": native_summary.get("observed_majority_phase"),
+                                "scope": native_summary.get("scope"),
+                                "matched_phase_evidence_sufficient": native_review == "native_phase_evidence_used",
                                 "source_verified": False, "model_called": False,
                             },
                             source_ref="MAESTRO_NATIVE_PHASE_ATTRIBUTION",
@@ -2645,13 +2666,20 @@ class GovernedDirectMissionRunner:
                     # Apply only to the actual answer, not the preceding advisory.
                     # The existing mission owns the deadline; no output ceiling
                     # change, early stream completion or model switch is permitted.
-                    if complex_conversation_budget(
+                    native_main_budget = native_answer_budget(
+                        task=route_task, self_knowledge=self_knowledge_active,
+                        ordinary_scope=native_ordinary_scope,
+                        stream_mode=str(stream_policy.get("mode", "disabled")))
+                    if native_main_budget or complex_conversation_budget(
                             route_task, workspace_active=bool(active_workspace),
                             specialized_delivery=bool(
                                 linguistic_revision_needed or structured_identity_slot_total
                                 or identity_fact_instruction is not None or direct_fast_lane),
                             stream_mode=str(stream_policy.get("mode", "disabled"))):
-                        stream_policy["complex_conversation"] = True
+                        if route_task == "normal":
+                            stream_policy["hardware_reasoning"] = True
+                        else:
+                            stream_policy["complex_conversation"] = True
                         guidance = complex_reply_guidance(prompt, max_tokens)
                         if guidance:
                             # No extra inference or hard cap. Use matched historical
@@ -2791,7 +2819,10 @@ class GovernedDirectMissionRunner:
                                         f" [phase={phase}; elapsed_ms={elapsed:.0f}; "
                                         f"limit_ms={limit:.0f}; route={route_task}; "
                                         f"provider_progress={progress_label}; "
-                                        f"first_token_ms={first_label}; chars={chars_label}]"
+                                        f"first_token_ms={first_label}; chars={chars_label}; "
+                                        f"model_calls={resource_calls}; "
+                                        f"native_phase_samples={native_summary.get('phase_samples', 0)}; "
+                                        f"native_advisory_avoided={str(domain_review_status in {'native_phase_evidence_used', 'native_phase_diagnostic_limited_evidence'}).lower()}]"
                                     )
                                 raise RuntimeError(
                                     "Le modèle local unique a dépassé le délai autorisé. "
@@ -3634,7 +3665,9 @@ class GovernedDirectMissionRunner:
                 "native_phase_samples": native_summary.get("phase_samples", 0),
                 "native_phase_shares_pct": native_summary.get("phase_shares_pct"),
                 "native_observed_majority_phase": native_summary.get("observed_majority_phase"),
-                "native_advisory_model_pass_avoided": domain_review_status == "native_phase_evidence_used",
+                "native_phase_diagnostic": native_phase_diagnostic,
+                "native_advisory_model_pass_avoided": domain_review_status in {
+                    "native_phase_evidence_used", "native_phase_diagnostic_limited_evidence"},
                 "adaptive_soft_token_target": adaptive_soft_target,
                 "model_attempt_metrics": model_attempt_metrics,
                 "wall_ms": round((time.monotonic() - inference_start) * 1000, 3),
