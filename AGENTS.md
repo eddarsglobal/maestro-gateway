@@ -1,11 +1,11 @@
 # AGENTS — maestro-gateway / MAESTRO
-AGENTIQUE AI V1.2.0, adoption ordonnée par le propriétaire le 2 décembre 2026 (MAE-D01). MASTER https://github.com/eddarsglobal/AGENTIQUE-AI, ID 1475905692, commit 448fd1ded1616ada4ce6e6fbc1682b5bd9b30e8e. MASTER lecture seule; aucune mutation, push, remote writable, clone imbriqué, submodule ou reverse sync. Les cinq copies protégées indépendantes sont dans .agentique-ai/.
+AGENTIQUE AI V1.3.0, adoption ordonnée par le propriétaire le 2 décembre 2026 (MAE-D01). MASTER https://github.com/eddarsglobal/AGENTIQUE-AI, ID 1475905692, commit 398d1da28b1711a67ab4b07dce98967868467f79. MASTER lecture seule; aucune mutation, push, remote writable, clone imbriqué, submodule ou reverse sync. Les cinq copies protégées indépendantes sont dans .agentique-ai/.
 
 | Fichier | Git blob SHA-1 officiel |
 |---|---|
-| AI_SPEC.md | af712ca888719846548875f81f48c99be180abe5 |
+| AI_SPEC.md | 22170cd52e0969d8a03f7b4e99f730f62fc9e32c |
 | AI_CODING.md | b0bba6078a2e7f077dc731d45c394409222326c0 |
-| AI_REASONING.md | 66d57c2fbfb9f6e58fa5427633f311ce333acee8 |
+| AI_REASONING.md | 49c8277b25b0b416b2913acdf9d30d5b3c7f07e7 |
 | AI_OPTIMIZATION.md | e3f9b31f475bace504e9ab7a0382b86fbadc39ad |
 | AI_RESEARCH.md | dace03c6a3305d942ba0244f277cadcd852d0cb7 |
 
@@ -26,3 +26,6 @@ En cas de journal inchangé vérifié, UPDATE_CURRENT; adoption locale vérifié
 
 ## UPDATE-0002 — Exécution adaptative
 Appliquer SPEC-259–262 : résultat observable, périmètre, plan proportionné, outils réellement autorisés, contrôle des effets et limites, vérification, livraison puis arrêt ou transmission. Réutiliser la RoadMap et les autorisations valides; aucune nouvelle approbation de plan ni questionnaire pour le travail ordinaire autorisé. Demander seulement la décision ou le consentement matériel manquant, respecter les approbations hôte et poursuivre le travail indépendant. En cas d'arrêt ou d'effet incertain, employer les mécanismes réels d'annulation et de réconciliation; ne pas prétendre à une exécution en arrière-plan ou à une revue indépendante indisponible.
+
+## UPDATE-0003 — Liaison active et qualification
+SPEC-263–266 contraignent l'agent pendant le travail. Utiliser l'entrée AGENTS.md réellement supportée par l'hôte; à défaut de découverte automatique vérifiée, récupérer explicitement AGENTS.md, AI_SPEC et les instructions de domaine/projet applicables, y compris les documents canoniques Core, avant le travail concerné. Dans ChatGPT, utiliser les instructions réellement accessibles, sans prétendre qu'un lien ou connecteur charge automatiquement les fichiers. Récupérer après reprise, changement matériel ou perte de contexte. Restreindre le travail affecté si les instructions nécessaires sont indisponibles. Consigner dans le registre existant le projet, la révision, le mécanisme de récupération et les preuves observées; distinguer adoption, activation, application, qualification limitée, indépendance et enforcement technique. Ni hash ni auto-déclaration ne suffisent. Ne pas inventer un hook, un agent ou une certification. Évaluer la convergence stratégique avant l'incrément conséquent; signaler les constatations utiles à temps et respecter l'autorité RoadMap. Un Chat seul constitue une analyse IA, pas un Bureau autonome. Aucun nouveau daemon, service ou questionnaire.

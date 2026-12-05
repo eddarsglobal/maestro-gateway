@@ -1,16 +1,16 @@
 {
-  "distribution": "AGENTIQUE AI V1.2.0",
+  "distribution": "AGENTIQUE AI V1.3.0",
   "master_repository": "eddarsglobal/AGENTIQUE-AI",
   "master_repository_id": 1475905692,
-  "master_commit": "448fd1ded1616ada4ce6e6fbc1682b5bd9b30e8e",
+  "master_commit": "398d1da28b1711a67ab4b07dce98967868467f79",
   "master_write": "PROHIBITED",
   "consuming_repository": "eddarsglobal/maestro-gateway",
   "branch": "candidate/mae-001-s1-consolidated-20261202",
   "authority": "Owner directive 2026-12-02; standing authority for routine verified compatible updates",
   "spec_blob_sha1": {
-    "AI_SPEC.md": "af712ca888719846548875f81f48c99be180abe5",
+    "AI_SPEC.md": "22170cd52e0969d8a03f7b4e99f730f62fc9e32c",
     "AI_CODING.md": "b0bba6078a2e7f077dc731d45c394409222326c0",
-    "AI_REASONING.md": "66d57c2fbfb9f6e58fa5427633f311ce333acee8",
+    "AI_REASONING.md": "49c8277b25b0b416b2913acdf9d30d5b3c7f07e7",
     "AI_OPTIMIZATION.md": "e3f9b31f475bace504e9ab7a0382b86fbadc39ad",
     "AI_RESEARCH.md": "dace03c6a3305d942ba0244f277cadcd852d0cb7"
   },
@@ -18,21 +18,25 @@
   "host_activation": "NOT_VERIFIED",
   "production": "NOT_AUTHORIZED",
   "official_template_blob_sha1": {
-    "AGENTS.md": "eab68d2b4022f40225d68ed45abe16dc263d9d01",
-    "PROJECT.md": "5144196f0489a9afded5dc3254683e8d99dffa1a"
+    "AGENTS.md": "63850e289b8b386d946e517b9740e1184e5a2eb1",
+    "PROJECT.md": "e6768977bcf0265ba12d7bc41558105167602c79"
   },
-  "update_journal_blob_sha1": "55570bf8194731e9683699cb4e909862c729b3b7",
-  "previous_master_commit": "167b667073d825695f889a9fb51a3de57e30ac21",
-  "web_migration_status": "UPDATE-0002 scoped universal copies and personalized AGENTS; other applicable templates canonical in Core; local verification pending",
+  "update_journal_blob_sha1": "dd5d2f8dea8f2ef41e4a4a7cb721a00c4b4ab506",
+  "previous_master_commit": "448fd1ded1616ada4ce6e6fbc1682b5bd9b30e8e",
+  "web_migration_status": "UPDATE-0003 universal copies and personalized AGENTS; other applicable templates canonical in Core; local sync pending",
   "web_applied_update_ids": [
+    "UPDATE-0001",
+    "UPDATE-0002",
+    "UPDATE-0003"
+  ],
+  "local_applied_update_ids": [
     "UPDATE-0001",
     "UPDATE-0002"
   ],
-  "local_applied_update_ids": [
-    "UPDATE-0001"
-  ],
   "pending_local_update_ids": [
-    "UPDATE-0002"
+    "UPDATE-0003"
   ],
-  "local_migration_status": "UPDATE_PENDING"
+  "local_migration_status": "UPDATE_PENDING",
+  "local_update_0002_evidence": "Owner native admission FIX2 / activation reports: exact heads 3/3, official spec and journal 18/18. Host hook unverified.",
+  "session_instruction_retrieval": "Explicit GitHub retrieval in current Chat; no independent qualification or host enforcement established"
 }

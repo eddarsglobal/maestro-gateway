@@ -3,8 +3,8 @@
 Official numbered distribution update journal and consumer adoption protocol.
 
 MASTER: https://github.com/eddarsglobal/AGENTIQUE-AI (repository ID 1475905692; canonical branch main).
-Distribution: 1.2.0
-Latest update: UPDATE-0002
+Distribution: 1.3.0
+Latest update: UPDATE-0003
 Journal format: 1
 
 ## Mandatory update protocol
@@ -86,3 +86,28 @@ Existing copies predate this journal and cannot discover a rule they have never 
 ### Non-duplication and adoption boundaries
 
 Existing consent, security, adaptive reasoning levels, tool discovery, model selection, budget controls, selective testing, Git branch lifecycle, context recovery and mandatory entry update discovery remain applicable. The update adds specific missing execution semantics, not an eight-stage mandatory approval workflow. Use actual host capabilities only. No agent, scheduler, telemetry, runtime service, extra review or new consent stage is required solely by this update. Do not install or activate any product, connect an external service or modify MASTER from a consumer. Use the existing adoption protocol in order (including UPDATE-0001 if pending); migrate only applicable clauses, preserve verified prior work and project-specific records, and keep optional STATE and TESTING optional. Record actual update adoption and local/remote synchronization separately.
+
+## UPDATE-0003 — Proactive Strategic Alignment, Effective Activation & Bureau Execution Integrity
+
+- Distribution version: 1.2.0 -> 1.3.0
+- Predecessor MASTER commit: 448fd1ded1616ada4ce6e6fbc1682b5bd9b30e8e
+- Date: 2026-12-05
+- Scope: qualify effective instruction activation and application, enforce standing governance behavior, prevent unsupported autonomous Bureau claims and require timely strategic convergence assessment.
+- Rationale: document presence and verified adoption are insufficient to establish actual instruction use; delayed strategic recommendations can permit avoidable stagnation and integration debt. Existing anti-drift, integration, context, consent, truthfulness and independent-review rules remain applicable.
+
+| Path | Previous version | New version | Consumer action |
+| --- | --- | --- | --- |
+| AI_SPEC.md | 1.4.0 | 1.5.0 | Replace intact official copy; add SPEC-263–266; preserve SPEC-001–262. |
+| AI_REASONING.md | 1.1.0 | 1.2.0 | Replace intact official copy; enrich REASON-089 with marginal contribution and timely strategic assessment. |
+| templates/AGENTS.md | 1.4.0 | 1.5.0 | Migrate Section 4 mandatory active instruction binding and qualification; reconcile adopted versions. |
+| templates/PROJECT.md | 1.3.0 | 1.4.0 | Migrate Section 2 proactive strategic convergence paragraph. |
+| templates/BUREAU.md | 1.1.0 | 1.2.0 | Migrate Sections 7 and 14 actual execution identity and proactive specialist assistance. |
+| templates/CONTEXT.md | 1.1.0 | 1.2.0 | Migrate Section 17 handoff and active-instruction evidence. |
+| templates/RoadMapGuardian.md | 1.0.1 | 1.1.0 | Migrate Section 16 scoped activation/application and Bureau claim verification. |
+| templates/TESTING.md | 1.1.0 | 1.2.0 | If adopted or mapped to an existing equivalent, migrate Section 23 representative activation and behavior qualification. |
+| README.md | 1.2.0 | 1.3.0 | MASTER index only. |
+| UPDATE.md | UPDATE-0002 | UPDATE-0003 | Retain verified journal; apply existing Sections A–D and record actual adoption and qualification separately. |
+
+### Consumer activation and qualification
+
+Apply existing adoption protocol in order. Preserve all customized project facts, milestones, specialist roles, decisions, stronger controls and evidence. Use the authorized host's existing instruction mechanism or explicit retrieval before affected substantive work. Do not assume that a repository copy, adoption record, update checker or Markdown hyperlink establishes active instruction use. Qualify observed activation and application with the actual entry path and proportionate representative behavior, using existing Guardian, testing or equivalent acceptance mechanisms. Record scope, observed evidence, limitations and evaluator type separately from document adoption. If actual host access or separate review is unavailable, state that precisely and do not claim technical enforcement, independence or global qualification. Do not introduce a new daemon, governance engine, forced review or user questionnaire. Do not claim a Chat is an autonomous Bureau. Surface material strategic findings before the affected continuation decision, preserve legitimate scientific negative results, and respect existing RoadMap change authority. MASTER stays read-only from consumers; no product build, deployment or installation solely for this update.
