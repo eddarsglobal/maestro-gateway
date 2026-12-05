@@ -359,12 +359,12 @@ def training_known_defect(candidate: str) -> str | None:
     return None
 
 
-def instruction_for(prompt: str) -> str:
+def instruction_for(prompt: str, *, operational_self_knowledge: bool = False) -> str:
     if not relevant(prompt):
         return ""
     try:
         facts = snapshot()
-        if training_planning_requested(prompt):
+        if not operational_self_knowledge and training_planning_requested(prompt):
             return render_training_plan(facts)
         return render(facts)
     except Exception:

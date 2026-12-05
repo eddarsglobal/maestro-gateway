@@ -157,7 +157,14 @@ def warm_qualifications(root: Path, limit: int = 100) -> int:
             for message in (record.get('messages') or []):
                 if not isinstance(message, dict) or message.get('role') not in {'assistant', 'system'}:
                     continue
-                metrics = ((message.get('metadata') or {}).get('mission') or {}).get('metrics') or {}
+                mission = (message.get('metadata') or {}).get('mission') or {}
+                if not isinstance(mission, dict):
+                    continue
+                metrics = mission.get('metrics') or {}
+                if message.get('role') == 'assistant':
+                    from .native_performance import record as record_native_performance
+                    record_native_performance(mission, observed_at=message.get('created_at'),
+                                              historical=True)
                 if not isinstance(metrics, dict):
                     continue
                 for attempt in metrics.get('model_attempt_metrics') or []:

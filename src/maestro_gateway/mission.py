@@ -2381,12 +2381,33 @@ class GovernedDirectMissionRunner:
                 compact_estimate_requested, compact_estimate_instruction, compact_retry_fits,
                 unmeasured_estimate_scope, unmeasured_duration_defect, UNKNOWN_ESTIMATE_INSTRUCTION,
             )
+            from .native_performance import (
+                operational_self_requested, render_self_knowledge, summary_for,
+                soft_token_target, record as record_native_performance,
+            )
+            from .model_qualification import verified_version
+            self_knowledge_active = bool(
+                resource_id and not active_workspace and not structured_identity_slot_total
+                and not direct_fast_lane and identity_fact_instruction is None
+                and not deterministic_without_model
+                and not linguistic_revision_requested(prompt, route_language)
+                and operational_self_requested(prompt))
+            native_summary = {"samples": 0}
+            adaptive_soft_target = None
             hardware_context = (
-                instruction_for(prompt) if not structured_identity_slot_total
+                (instruction_for(prompt, operational_self_knowledge=True)
+                 if self_knowledge_active else instruction_for(prompt))
+                if not structured_identity_slot_total
                 and not direct_fast_lane and identity_fact_instruction is None
                 and not deterministic_without_model else ""
             )
-            hardware_training_plan = bool(hardware_context and training_planning_requested(prompt))
+            if self_knowledge_active:
+                native_summary = summary_for(
+                    resource_id, verified_version(resource_id), route_task,
+                    route_language, allow_mixed=True)
+                hardware_context += render_self_knowledge(native_summary)
+            hardware_training_plan = bool(hardware_context and not self_knowledge_active
+                                          and training_planning_requested(prompt))
             response = None
             output = ""
             error: str | None = None
@@ -2605,6 +2626,20 @@ class GovernedDirectMissionRunner:
                         stream_policy["complex_conversation"] = True
                         guidance = complex_reply_guidance(prompt, max_tokens)
                         if guidance:
+                            # No extra inference or hard cap. Use matched historical
+                            # measurements only; explicit operator limits take precedence.
+                            if os.getenv("MAESTRO_OLLAMA_REQUEST_TIMEOUT") is None:
+                                matched = summary_for(resource_id, verified_version(resource_id),
+                                                      route_task, route_language)
+                                adaptive_soft_target = soft_token_target(
+                                    matched, remaining_seconds=min(240.0, max(
+                                        0.0, mission_deadline - time.monotonic() - 5.0)),
+                                    caller_limit=max_tokens)
+                                if adaptive_soft_target is not None:
+                                    guidance += (
+                                        f"Estimated useful generation capacity is about {adaptive_soft_target} "
+                                        "tokens based on prior local timing, not a hard limit. "
+                                        "Prioritize completeness and explicit requirements.\n\n")
                             transcript = guidance + transcript
                             base_instruction = guidance + base_instruction
 
@@ -3565,6 +3600,10 @@ class GovernedDirectMissionRunner:
                     "load_ms": cumulative_load_ms} if resource_calls else {}),
                 "model_sequence": model_sequence,
                 "mission_budget_ms": round(mission_budget * 1000, 3),
+                "native_self_knowledge_active": self_knowledge_active,
+                "native_self_knowledge_samples": native_summary.get("samples", 0),
+                "native_self_knowledge_scope": native_summary.get("scope"),
+                "adaptive_soft_token_target": adaptive_soft_target,
                 "model_attempt_metrics": model_attempt_metrics,
                 "wall_ms": round((time.monotonic() - inference_start) * 1000, 3),
                 "quality_escalations": quality_escalations,
@@ -4081,6 +4120,11 @@ class GovernedDirectMissionRunner:
             # An observed cancellation before the Core verdict publishes no
             # conversation turn. This does NOT roll back Workspace effects.
 
+            # Reuse the completed, persisted mission's numeric evidence. The
+            # same startup history scan will restore it after a restart.
+            if passed and resource_id:
+                record_native_performance(result, observed_at=time.time(),
+                                          current_digest=verified_version(resource_id))
             # Record trusted Gateway observations after the governed verdict.
             # No chat content or user prompt is sent to the qualification store.
             for attempt in model_attempt_metrics:
