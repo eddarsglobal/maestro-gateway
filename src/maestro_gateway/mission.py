@@ -1960,7 +1960,7 @@ class GovernedDirectMissionRunner:
                     requested_by=CouncilId.EX,
                     targets=[domain_council],
                     action="INTERNAL_CONVERSATIONAL_DOMAIN_REVIEW",
-                    reason="One bounded advisory pass on the pinned local model",
+                    reason="Bounded advisory: matched native measurements when applicable, otherwise the pinned local model",
                 ))
 
             kernel.move(
@@ -2386,6 +2386,7 @@ class GovernedDirectMissionRunner:
                 soft_token_target, record as record_native_performance,
             )
             from .model_qualification import verified_version
+            from .latency_attribution import native_advisory_allowed
             self_knowledge_active = bool(
                 resource_id and not active_workspace and not structured_identity_slot_total
                 and not direct_fast_lane and identity_fact_instruction is None
@@ -2521,7 +2522,34 @@ class GovernedDirectMissionRunner:
                 else:
                     adapter = registry.adapter(resource_id)
                     domain_review_status = "not_requested"
-                    if domain_council is not None:
+                    if native_advisory_allowed(
+                            performance_domain=domain_council is CouncilId.PR,
+                            self_knowledge=(self_knowledge_active and not capability_question
+                                            and not permission_question
+                                            and not reference_context_requested(prompt)),
+                            summary=native_summary):
+                        # Reuse actual paired numeric observations instead of a
+                        # redundant, unverified second inference by the same model.
+                        # The main answer and all AY/TX checks still run.
+                        domain_review_status = "native_phase_evidence_used"
+                        kernel.succeed_dag_node(mission, "domain-advisory", {
+                            "local_numeric_evidence": True, "model_called": False,
+                            "phase_samples": native_summary["phase_samples"],
+                            "verified_sources": False,
+                        })
+                        kernel.add_evidence(Evidence(
+                            task_id=mission.task_id, council=domain_council,
+                            kind=EvidenceKind.TEST_RESULT,
+                            claim="Paired historical provider phase observations; no causal certification",
+                            payload={
+                                "phase_samples": native_summary["phase_samples"],
+                                "phase_shares_pct": native_summary["phase_shares_pct"],
+                                "observed_majority_phase": native_summary["observed_majority_phase"],
+                                "source_verified": False, "model_called": False,
+                            },
+                            source_ref="MAESTRO_NATIVE_PHASE_ATTRIBUTION",
+                        ))
+                    elif domain_council is not None:
                         # A real second inference on the SAME authorized local
                         # resource. It is an advisory, not independent legal
                         # source verification nor a second model.
@@ -3603,6 +3631,10 @@ class GovernedDirectMissionRunner:
                 "native_self_knowledge_active": self_knowledge_active,
                 "native_self_knowledge_samples": native_summary.get("samples", 0),
                 "native_self_knowledge_scope": native_summary.get("scope"),
+                "native_phase_samples": native_summary.get("phase_samples", 0),
+                "native_phase_shares_pct": native_summary.get("phase_shares_pct"),
+                "native_observed_majority_phase": native_summary.get("observed_majority_phase"),
+                "native_advisory_model_pass_avoided": domain_review_status == "native_phase_evidence_used",
                 "adaptive_soft_token_target": adaptive_soft_target,
                 "model_attempt_metrics": model_attempt_metrics,
                 "wall_ms": round((time.monotonic() - inference_start) * 1000, 3),

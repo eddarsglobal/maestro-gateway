@@ -8,8 +8,10 @@ import threading
 import time
 from typing import Any
 
+from .latency_attribution import phase_sample, summarize_phases, phase_guidance
+
 _LOCK = threading.Lock()
-_ROWS: dict[tuple[str, str, str, str, str], tuple[float, float, float, float]] = {}
+_ROWS: dict[tuple[str, str, str, str, str], tuple[float, float, float, float, tuple[float, ...] | None]] = {}
 _MAX_ROWS = 128
 _MAX_AGE = 7 * 86400
 _DIGEST = re.compile(r"(?:sha256:)?([a-f0-9]{64})\Z")
@@ -102,7 +104,7 @@ def record(mission: Any, *, observed_at: Any, now: float | None = None,
         # Startup warming can race a live turn. Deduplicate by actual mission ID.
         if key in _ROWS:
             return False
-        _ROWS[key] = (stamp, speed, ttft, wall)
+        _ROWS[key] = (stamp, speed, ttft, wall, phase_sample(attempt))
         if len(_ROWS) > _MAX_ROWS:
             del _ROWS[min(_ROWS, key=lambda k: _ROWS[k][0])]
     return True
@@ -123,7 +125,7 @@ def summary_for(resource_id: str, digest: str | None, task: str, language: str,
     if not matched and allow_mixed:
         matched = [row for key, row in rows if key[2] in {"normal", "complex"}]
         scope = "mixed_conversation_routes"
-    recent = sorted(matched, reverse=True)[:8]
+    recent = sorted(matched, key=lambda row: row[0], reverse=True)[:8]
     if not recent:
         return {"samples": 0}
     speeds = [r[1] for r in recent]
@@ -133,7 +135,8 @@ def summary_for(resource_id: str, digest: str | None, task: str, language: str,
             "median_first_token_ms": round(statistics.median(firsts), 3),
             "median_transport_ms": round(statistics.median(r[3] for r in recent), 3),
             "observed_min_tokens_per_second": min(speeds),
-            "observed_max_first_token_ms": max(firsts)}
+            "observed_max_first_token_ms": max(firsts),
+            **summarize_phases([r[4] for r in recent if r[4] is not None])}
 
 
 def soft_token_target(summary: dict[str, Any], *, remaining_seconds: float,
@@ -169,9 +172,10 @@ def render_self_knowledge(summary: dict[str, Any]) -> str:
         text += (f"Recent same-digest accepted local attempts ({scope}, n={summary['samples']}): "
                  f"median decode={summary['median_tokens_per_second']:.2f} tokens/s; "
                  f"median first visible token={summary['median_first_token_ms']/1000:.2f}s; "
-                 f"median transport={summary['median_transport_ms']/1000:.2f}s. "
+                 f"median full inference-request wall time={summary['median_transport_ms']/1000:.2f}s. "
                  "These are historical inference observations, not a current guarantee, "
                  "training throughput, or semantic certification. Reuse them before proposing new tests. ")
     else:
         text += "Recent matching inference measurements unavailable; do not invent them. "
-    return text + "Prioritize feasible local improvements and identify only genuinely missing evidence.\n\n"
+    return (text + phase_guidance(summary)
+            + "Prioritize feasible local improvements and identify only genuinely missing evidence.\n\n")
