@@ -370,6 +370,8 @@ def _response_origin_from_attempts(
 ) -> str:
     if deterministic_core:
         return "local_deterministic_core"
+    if attempts and attempts[-1].get("hybrid_arithmetic_computed"):
+        return "local_hybrid_arithmetic"
     if attempts and attempts[-1].get("semantic_projection_applied"):
         return "local_deterministic_verifier"
     return "local_model"
@@ -2550,6 +2552,20 @@ class GovernedDirectMissionRunner:
                 duration_evidence_missing = unmeasured_estimate_scope(prompt, recent)
                 if duration_evidence_missing:
                     hardware_context += UNKNOWN_ESTIMATE_INSTRUCTION
+            # One standalone arithmetic problem: the existing model proposes
+            # only a bounded plan, the native chain computes the result.
+            from .hybrid_calculation import detect_problem, planner_instruction, evaluate_plan
+            hybrid_problem = detect_problem(
+                prompt, route_language, caller_limit=max_tokens,
+                ordinary_scope=bool(
+                    native_calculation_scope and domain_council is None
+                    and native_report is None and native_chain_candidate is None
+                    and not direct_fast_lane and not self_knowledge_active
+                    and not structured_identity_slot_total and identity_fact_instruction is None
+                    and not linguistic_revision_needed and not compact_estimate
+                    and stream_policy.get("mode") == "disabled"))
+            hybrid_arithmetic_status = "not_requested"
+            hybrid_arithmetic_steps = 0
             stream_policy_token = MISSION_STREAM_POLICY.set(stream_policy)
 
             try:
@@ -2759,6 +2775,12 @@ class GovernedDirectMissionRunner:
                             transcript = guidance + transcript
                             base_instruction = guidance + base_instruction
 
+                    if hybrid_problem is not None:
+                        # Keep the existing caller ceiling and timeout. Avoid
+                        # generic conversational prose and repeated calculations.
+                        hardware_context = ""
+                        transcript = planner_instruction(hybrid_problem, prompt)
+                        hybrid_arithmetic_status = "planning"
                     for _round in range(
                     MAX_TOOL_ROUNDS
                     + MAX_QUALITY_RETRIES
@@ -2904,7 +2926,7 @@ class GovernedDirectMissionRunner:
                         # two-paragraph spacing repair.
                         _g4a_repaired = False
                         _g4a_repair_kind = None
-                        if not active_workspace and not direct_fast_lane:
+                        if not active_workspace and not direct_fast_lane and hybrid_problem is None:
                             from .lossless_sentence_repair import propose_lossless_two_sentence_line_repair
                             _sentence_candidate = propose_lossless_two_sentence_line_repair(prompt, candidate)
                             if _sentence_candidate is not None:
@@ -3031,6 +3053,36 @@ class GovernedDirectMissionRunner:
                                 "Intelligence resource "
                                 "reported execution failure"
                             )
+
+                        if hybrid_problem is not None:
+                            # Never interpret a planner response as a tool call.
+                            # Only complete, naturally stopped output is eligible.
+                            computed, hybrid_arithmetic_status, hybrid_arithmetic_steps = evaluate_plan(
+                                hybrid_problem, candidate,
+                                completed=(metrics.get("done_reason") == "stop"
+                                           and metrics.get("early_completion") is False))
+                            model_attempt_metrics[-1]["hybrid_arithmetic_status"] = hybrid_arithmetic_status
+                            model_attempt_metrics[-1]["outcome"] = "hybrid_plan_" + hybrid_arithmetic_status
+                            if computed is None:
+                                raise RuntimeError("Plan arithmétique non établi ou non vérifiable; aucun résultat inventé."
+                                                   if route_language == "fr" else
+                                                   "Arithmetic plan unavailable or invalid; no result invented.")
+                            quality = evaluate_response(
+                                prompt, computed, prior_output=prior_assistant,
+                                prior_user_prompt=prior_user, capability_snapshot=capability_snapshot,
+                                completion_reason=None, fact_contract=conversation_fact_contract)
+                            quality_reason = quality.reason
+                            model_attempt_metrics[-1]["quality_guard_reason"] = quality_reason
+                            model_attempt_metrics[-1]["quality_guard_accepted"] = bool(quality.accepted)
+                            if not quality.accepted:
+                                hybrid_arithmetic_status = "delivery_rejected"
+                                model_attempt_metrics[-1]["hybrid_arithmetic_status"] = hybrid_arithmetic_status
+                                model_attempt_metrics[-1]["outcome"] = "hybrid_plan_delivery_rejected"
+                                raise RuntimeError("Hybrid arithmetic delivery failed Quality Guard: " + quality.reason)
+                            model_attempt_metrics[-1]["hybrid_arithmetic_computed"] = True
+                            model_attempt_metrics[-1]["outcome"] = "hybrid_plan_computed"
+                            output = computed
+                            break
 
                         try:
                             tool_call = _parse_tool_call(
@@ -3733,6 +3785,9 @@ class GovernedDirectMissionRunner:
                 "native_chain_planned_steps": len(native_chain_plan.steps) if native_chain_plan is not None else 0,
                 "native_chain_local_inputs": bool(native_chain_plan is not None and native_chain_plan.local),
                 "native_chain_preparation_ms": native_chain_preparation_ms,
+                "hybrid_arithmetic_status": hybrid_arithmetic_status,
+                "hybrid_arithmetic_steps": hybrid_arithmetic_steps,
+                "hybrid_arithmetic_intent_verified": False,
                 "native_phase_report_scope": "historical_numeric_report_and_conditional_priorities" if native_report is not None else None,
                 "native_advisory_model_pass_avoided": domain_review_status in {
                     "native_phase_evidence_used", "native_phase_diagnostic_limited_evidence"},
