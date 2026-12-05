@@ -40,7 +40,8 @@ from .response_effort import (bounded_response_tokens, local_execution_profile,
                               compact_recent_context, compact_reference_context, reference_context_requested,
                               compact_chat_instruction,
                               direct_fast_lane_eligible, direct_fast_instruction,
-                              stream_completion_policy)
+                              stream_completion_policy, complex_conversation_budget,
+                             complex_reply_guidance)
 from .conversations import ConversationStore
 from .request_journal import MissionRequestJournal, RequestReplayBlocked, fingerprint
 from .effect_journal import EffectJournal, effect_scope, current_effect_journal
@@ -2591,6 +2592,21 @@ class GovernedDirectMissionRunner:
                                 "uncertainty clear without mentioning internal routing."
                             )
                             transcript = (identity_fact_instruction or base_instruction)
+
+                    # Apply only to the actual answer, not the preceding advisory.
+                    # The existing mission owns the deadline; no output ceiling
+                    # change, early stream completion or model switch is permitted.
+                    if complex_conversation_budget(
+                            route_task, workspace_active=bool(active_workspace),
+                            specialized_delivery=bool(
+                                linguistic_revision_needed or structured_identity_slot_total
+                                or identity_fact_instruction is not None or direct_fast_lane),
+                            stream_mode=str(stream_policy.get("mode", "disabled"))):
+                        stream_policy["complex_conversation"] = True
+                        guidance = complex_reply_guidance(prompt, max_tokens)
+                        if guidance:
+                            transcript = guidance + transcript
+                            base_instruction = guidance + base_instruction
 
                     for _round in range(
                     MAX_TOOL_ROUNDS

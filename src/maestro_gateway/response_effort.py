@@ -173,6 +173,25 @@ def reconcile_bounded_structure_budget(task: str, prompt: str, selected: int,
         return min(caller_limit, max(selected, 256))
     return selected
 
+def complex_conversation_budget(task: str, *, workspace_active: bool,
+                                specialized_delivery: bool, stream_mode: str) -> bool:
+    """One foreground conversational lane; no new authority or deadline."""
+    return (task == "complex" and not workspace_active
+            and not specialized_delivery and stream_mode == "disabled")
+
+
+def complex_reply_guidance(prompt: str, max_tokens: int) -> str:
+    """A soft brevity target, never a provider-side token cap."""
+    if max_tokens < 192 or _EXPANSIVE.search(prompt):
+        return ""
+    return (
+        "Lead with the useful conclusion. Provide the essential reasoning and "
+        "actionable priorities without repeating the request or the conclusion. "
+        "Prefer a compact complete answer; honor all explicit detail, format "
+        "and content requirements. Stop when the requested answer is complete.\n\n"
+    )
+
+
 def local_execution_profile(task: str, *, quality_retry: int = 0,
                             manual_override: bool = False,
                             deterministic_direct: bool = False) -> InferenceExecutionProfile | None:

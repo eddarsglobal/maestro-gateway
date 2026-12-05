@@ -119,9 +119,10 @@ def _timeout_observation(*, started: float, now: float, effective_timeout: float
 
 def _effective_generation_timeout(*, configured: float, remaining: float,
                                   foreground: bool, hardware_reasoning: bool,
-                                  explicit_timeout: bool) -> float:
+                                  explicit_timeout: bool,
+                                  complex_conversation: bool = False) -> float:
     """Use the existing mission envelope, never extend an explicit operator limit."""
-    if foreground and hardware_reasoning and not explicit_timeout:
+    if foreground and (hardware_reasoning or complex_conversation) and not explicit_timeout:
         # The mission owns the deadline. Keep time for its acceptance guard.
         return min(240.0, max(0.0, remaining - 5.0))
     return min(configured, remaining)
@@ -388,6 +389,8 @@ class GatewayOllamaClient(OllamaClient):
             hardware_reasoning=(deadline is not None and isinstance(policy, dict)
                                 and policy.get("hardware_reasoning") is True),
             explicit_timeout=self._explicit_timeout,
+            complex_conversation=(deadline is not None and isinstance(policy, dict)
+                                  and policy.get("complex_conversation") is True),
         )
         if effective_timeout <= 0:
             raise TimeoutError("Governed mission acceptance reserve reached")
