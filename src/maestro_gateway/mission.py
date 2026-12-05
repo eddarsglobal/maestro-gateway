@@ -1807,17 +1807,36 @@ class GovernedDirectMissionRunner:
             native_report = None
             native_report_summary = None
             native_report_preparation_ms = None
+            native_calculation_scope = bool(
+                resource_id and not deterministic_without_model and not active_workspace
+                and domain_council in (None, CouncilId.PR)
+                and not language_capability_topic
+                and not asks_about_capabilities(prompt) and not asks_about_permissions(prompt)
+                and not asks_about_previous_language(prompt)
+                and not reference_context_requested(prompt)
+                and not linguistic_revision_requested(prompt, route_language)
+                and not _maestro_identity_intent(prompt, route_language))
             report_advice = phase_report_requested(
                 prompt, route_language, caller_limit=caller_max_tokens,
-                ordinary_scope=bool(
-                    resource_id and not deterministic_without_model and not active_workspace
-                    and domain_council in (None, CouncilId.PR)
-                    and not language_capability_topic
-                    and not asks_about_capabilities(prompt) and not asks_about_permissions(prompt)
-                    and not asks_about_previous_language(prompt)
-                    and not reference_context_requested(prompt)
-                    and not linguistic_revision_requested(prompt, route_language)
-                    and not _maestro_identity_intent(prompt, route_language)))
+                ordinary_scope=native_calculation_scope)
+            from .native_chain import parse_chain, execute_chain
+            native_chain_plan = parse_chain(
+                prompt, route_language, caller_limit=caller_max_tokens,
+                ordinary_scope=native_calculation_scope and report_advice is None)
+            native_chain_candidate = None
+            native_chain_status = None
+            native_chain_summary = {"samples": 0}
+            native_chain_preparation_ms = None
+            if native_chain_plan is not None:
+                chain_started = time.monotonic()
+                if native_chain_plan.local:
+                    native_chain_summary = phase_summary_for(
+                        resource_id, phase_verified_version(resource_id), route_task,
+                        route_language, allow_mixed=True)
+                native_chain_candidate, native_chain_status = execute_chain(
+                    native_chain_plan, route_language, native_chain_summary)
+                native_chain_preparation_ms = round((time.monotonic() - chain_started) * 1000, 3)
+                domain_council = None
             if report_advice is not None:
                 native_report_start = time.monotonic()
                 native_report_summary = phase_summary_for(
@@ -1882,6 +1901,8 @@ class GovernedDirectMissionRunner:
                 deterministic_contract = None
             if native_report is not None:
                 semantic_subtask = "native_inference_phase_report"
+            elif native_chain_candidate is not None:
+                semantic_subtask = "native_operation_chain"
             if fast_intro:
                 # P0.4.3c1: do not clip a grounded capability explanation to
                 # 192 tokens. Preserve both route-selected and caller ceilings;
@@ -2422,7 +2443,8 @@ class GovernedDirectMissionRunner:
                 diagnostic_advisory_status, render_phase_diagnostic,
             )
             self_knowledge_active = bool(
-                resource_id and native_report is None and not active_workspace and not structured_identity_slot_total
+                resource_id and native_report is None and native_chain_candidate is None
+                and not active_workspace and not structured_identity_slot_total
                 and not direct_fast_lane and identity_fact_instruction is None
                 and not deterministic_without_model
                 and not linguistic_revision_requested(prompt, route_language)
@@ -2437,14 +2459,17 @@ class GovernedDirectMissionRunner:
                 self_knowledge=self_knowledge_active, ordinary_scope=native_ordinary_scope,
                 performance_or_no_domain=(domain_council is None or domain_council is CouncilId.PR),
                 prompt=prompt)
-            native_summary = native_report_summary if native_report is not None else {"samples": 0}
+            native_summary = (native_report_summary if native_report is not None
+                              else native_chain_summary if native_chain_candidate is not None
+                              else {"samples": 0})
             adaptive_soft_target = None
             hardware_context = (
                 (instruction_for(prompt, operational_self_knowledge=True)
                  if self_knowledge_active else instruction_for(prompt))
                 if not structured_identity_slot_total
                 and not direct_fast_lane and identity_fact_instruction is None
-                and not deterministic_without_model and native_report is None else ""
+                and not deterministic_without_model and native_report is None
+                and native_chain_candidate is None else ""
             )
             if self_knowledge_active:
                 native_summary = summary_for(
@@ -2529,10 +2554,12 @@ class GovernedDirectMissionRunner:
 
             try:
                 core_candidate = (
-                    native_report if native_report is not None else (
-                        previous_language_core_candidate
-                        if previous_language_core_candidate is not None
-                        else (preflight_core_candidate if direct_fast_lane else None)
+                    native_chain_candidate if native_chain_candidate is not None else (
+                        native_report if native_report is not None else (
+                            previous_language_core_candidate
+                            if previous_language_core_candidate is not None
+                            else (preflight_core_candidate if direct_fast_lane else None)
+                        )
                     )
                 )
                 if core_candidate is not None:
@@ -3701,6 +3728,11 @@ class GovernedDirectMissionRunner:
                 "native_phase_diagnostic": bool(native_phase_diagnostic or native_report is not None),
                 "native_phase_report_execution": bool(native_report is not None and deterministic_core_delivery),
                 "native_phase_report_preparation_ms": native_report_preparation_ms,
+                "native_chain_execution": bool(native_chain_candidate is not None and deterministic_core_delivery),
+                "native_chain_status": native_chain_status,
+                "native_chain_planned_steps": len(native_chain_plan.steps) if native_chain_plan is not None else 0,
+                "native_chain_local_inputs": bool(native_chain_plan is not None and native_chain_plan.local),
+                "native_chain_preparation_ms": native_chain_preparation_ms,
                 "native_phase_report_scope": "historical_numeric_report_and_conditional_priorities" if native_report is not None else None,
                 "native_advisory_model_pass_avoided": domain_review_status in {
                     "native_phase_evidence_used", "native_phase_diagnostic_limited_evidence"},
@@ -3725,7 +3757,7 @@ class GovernedDirectMissionRunner:
                 "permission_claims_verified": False,
                 "language_verified": False,
                 "delivery_ok": bool(passed),
-                "semantic_truth_verified": bool(deterministic_core_delivery and native_report is None),
+                "semantic_truth_verified": bool(deterministic_core_delivery and native_report is None and native_chain_candidate is None),
                 "linguistic_revision_requested": linguistic_revision_needed,
                 "linguistic_revision_applied": linguistic_revision_started,
                 "linguistic_revision_completed": linguistic_revision_completed,
@@ -3746,7 +3778,7 @@ class GovernedDirectMissionRunner:
                     if primary_selection
                     else (
                         "native_report_model_identity_required_no_generation"
-                        if native_report is not None and deterministic_core_delivery
+                        if (native_report is not None or native_chain_candidate is not None) and deterministic_core_delivery
                         else ("deterministic_core_no_model_required"
                               if deterministic_core_delivery
                               else "manual_override")
@@ -3794,9 +3826,9 @@ class GovernedDirectMissionRunner:
                 "structured_identity_slot_retry_counts": dict(structured_identity_slot_retry_counts),
                 "provider_model_called": bool(resource_calls),
                 "selected_primary_resource_id": resource_id,
-                "model_inventory_required": bool(native_report is not None or not deterministic_core_delivery),
+                "model_inventory_required": bool(native_report is not None or native_chain_candidate is not None or not deterministic_core_delivery),
                 "model_inventory_size_at_route": len(registry.all()),
-                "model_independent_execution": bool(deterministic_core_delivery and native_report is None),
+                "model_independent_execution": bool(deterministic_core_delivery and native_report is None and native_chain_candidate is None),
                 "routing_evidence_count": routing_decision.evidence_count if routing_decision else 0,
             }
             # Surface final-attempt transport telemetry at mission level so
@@ -4152,7 +4184,7 @@ class GovernedDirectMissionRunner:
                     "integrity_only"
                 ),
                 "semantic_truth_verified": bool(
-                    deterministic_core_delivery and native_report is None
+                    deterministic_core_delivery and native_report is None and native_chain_candidate is None
                 ),
                 "conversation_id": (
                     conversation["id"]
