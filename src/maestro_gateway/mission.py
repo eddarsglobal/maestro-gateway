@@ -2449,7 +2449,7 @@ class GovernedDirectMissionRunner:
             # without asking about the assistant's architecture or capabilities.
             from .hybrid_calculation import select_planning_intent
             from .semantic_plan import COMPILER_VERSION, semantic_instruction, evaluate_semantic_plan
-            from .compact_planner_prompt import PROMPT_REVISION
+            from .planner_recovery import PROMPT_REVISION, retry_allowed as planner_retry_allowed, retry_instruction as planner_retry_instruction
             linguistic_revision_needed = (
                 linguistic_revision_requested(prompt, route_language)
                 and not structured_identity_slot_total
@@ -3075,15 +3075,23 @@ class GovernedDirectMissionRunner:
                             attempt["hybrid_arithmetic_plan_chars"] = len(candidate)
                             attempt["outcome"] = "hybrid_plan_" + hybrid_arithmetic_status
                             if computed is None:
-                                # Fixed reason codes and numeric shape only. Never expose
-                                # rejected model content, private quantities or identifiers.
-                                message = ("Plan arithmétique non établi ou non vérifiable; aucun résultat inventé."
-                                           if route_language == "fr" else
-                                           "Arithmetic plan unavailable or invalid; no result invented.")
-                                raise RuntimeError(message + f" [compiler={COMPILER_VERSION}; "
-                                                   f"reason={hybrid_arithmetic_status}; "
-                                                   f"sources={len(hybrid_problem.quantities)}; "
-                                                   f"plan_chars={len(candidate)}]")
+                                quality_reason = "hybrid_plan_" + hybrid_arithmetic_status
+                                attempt["quality_guard_accepted"] = False
+                                attempt["quality_guard_reason"] = quality_reason
+                                if planner_retry_allowed(
+                                        hybrid_arithmetic_status, resource_calls=resource_calls,
+                                        quality_retries=quality_retries, retry_limit=MAX_QUALITY_RETRIES,
+                                        previous_wall_ms=attempt.get("wall_ms"),
+                                        remaining_seconds=mission_deadline - time.monotonic()):
+                                    quality_retries += 1
+                                    attempt["hybrid_arithmetic_retry_requested"] = True
+                                    transcript = planner_retry_instruction(
+                                        semantic_instruction(hybrid_problem, prompt), route_language)
+                                    continue
+                                # Use the existing localized failure contract. Preserve
+                                # rejection and AY/TX failure, never invent a solution.
+                                from .quality_contract_failure import QualityContractFailure
+                                raise QualityContractFailure(quality_reason, route_language)
                             quality = evaluate_response(
                                 prompt, computed, prior_output=prior_assistant,
                                 prior_user_prompt=prior_user, capability_snapshot=capability_snapshot,
@@ -3095,7 +3103,8 @@ class GovernedDirectMissionRunner:
                                 hybrid_arithmetic_status = "delivery_rejected"
                                 model_attempt_metrics[-1]["hybrid_arithmetic_status"] = hybrid_arithmetic_status
                                 model_attempt_metrics[-1]["outcome"] = "hybrid_plan_delivery_rejected"
-                                raise RuntimeError("Hybrid arithmetic delivery failed Quality Guard: " + quality.reason)
+                                from .quality_contract_failure import QualityContractFailure
+                                raise QualityContractFailure(quality.reason, route_language)
                             model_attempt_metrics[-1]["hybrid_arithmetic_computed"] = True
                             model_attempt_metrics[-1]["outcome"] = "hybrid_plan_computed"
                             output = computed
@@ -3808,6 +3817,7 @@ class GovernedDirectMissionRunner:
                 "hybrid_arithmetic_intent_verified": False,
                 "hybrid_arithmetic_compiler": COMPILER_VERSION if hybrid_problem is not None else None,
                 "hybrid_arithmetic_prompt_revision": PROMPT_REVISION if hybrid_problem is not None else None,
+                "hybrid_arithmetic_retry_count": quality_retries if hybrid_problem is not None else 0,
                 "hybrid_arithmetic_source_count": len(hybrid_problem.quantities) if hybrid_problem is not None else 0,
                 "native_phase_report_scope": "historical_numeric_report_and_conditional_priorities" if native_report is not None else None,
                 "native_advisory_model_pass_avoided": domain_review_status in {
