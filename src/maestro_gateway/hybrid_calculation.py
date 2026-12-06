@@ -138,3 +138,16 @@ def evaluate_plan(problem: Problem, raw: str, *, completed: bool) -> tuple[str |
                 " An intermediate division is non-integer. If that step requires indivisible units, "
                 "an exact allocation is impossible without specifying how to handle the remainder.")
     return out, "computed", len(rows)
+
+
+def select_planning_intent(prompt: str, language: str, *, caller_limit: int,
+                           arithmetic_scope: bool, self_knowledge_candidate: bool
+                           ) -> tuple[Problem | None, bool]:
+    """Admitted standalone arithmetic outranks a lexical self-knowledge hint.
+
+    All authority and specialized-delivery exclusions are supplied by the
+    mission. A rejected arithmetic candidate preserves the original self lane.
+    """
+    problem = detect_problem(prompt, language, ordinary_scope=arithmetic_scope,
+                             caller_limit=caller_limit)
+    return problem, bool(self_knowledge_candidate and problem is None)

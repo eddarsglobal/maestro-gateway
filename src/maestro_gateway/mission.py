@@ -2444,13 +2444,37 @@ class GovernedDirectMissionRunner:
                 native_advisory_allowed, native_diagnostic_mode, native_answer_budget,
                 diagnostic_advisory_status, render_phase_diagnostic,
             )
-            self_knowledge_active = bool(
-                resource_id and native_report is None and native_chain_candidate is None
-                and not active_workspace and not structured_identity_slot_total
-                and not direct_fast_lane and identity_fact_instruction is None
-                and not deterministic_without_model
-                and not linguistic_revision_requested(prompt, route_language)
-                and operational_self_requested(prompt))
+            # Resolve competing intents BEFORE retrieving self-performance history.
+            # A bounded standalone calculation can ask to explain "your reasoning"
+            # without asking about the assistant's architecture or capabilities.
+            from .hybrid_calculation import select_planning_intent
+            from .semantic_plan import COMPILER_VERSION, semantic_instruction, evaluate_semantic_plan
+            linguistic_revision_needed = (
+                linguistic_revision_requested(prompt, route_language)
+                and not structured_identity_slot_total
+            )
+            stream_policy = stream_completion_policy(
+                route_task, prompt, workspace_active=bool(active_workspace),
+                max_tokens=max_tokens, direct_fast_lane=direct_fast_lane,
+            )
+            hybrid_problem, self_knowledge_active = select_planning_intent(
+                prompt, route_language, caller_limit=max_tokens,
+                arithmetic_scope=bool(
+                    native_calculation_scope and domain_council is None
+                    and native_report is None and native_chain_candidate is None
+                    and not direct_fast_lane and not structured_identity_slot_total
+                    and identity_fact_instruction is None
+                    and not linguistic_revision_needed
+                    and stream_policy.get("mode") == "disabled"),
+                self_knowledge_candidate=bool(
+                    resource_id and native_report is None and native_chain_candidate is None
+                    and not active_workspace and not structured_identity_slot_total
+                    and not direct_fast_lane and identity_fact_instruction is None
+                    and not deterministic_without_model
+                    and not linguistic_revision_requested(prompt, route_language)
+                    and operational_self_requested(prompt)))
+            hybrid_arithmetic_status = "admitted" if hybrid_problem is not None else "not_requested"
+            hybrid_arithmetic_steps = 0
             native_ordinary_scope = bool(
                 not active_workspace and not capability_question and not permission_question
                 and not reference_context_requested(prompt)
@@ -2471,7 +2495,7 @@ class GovernedDirectMissionRunner:
                 if not structured_identity_slot_total
                 and not direct_fast_lane and identity_fact_instruction is None
                 and not deterministic_without_model and native_report is None
-                and native_chain_candidate is None else ""
+                and native_chain_candidate is None and hybrid_problem is None else ""
             )
             if self_knowledge_active:
                 native_summary = summary_for(
@@ -2498,10 +2522,6 @@ class GovernedDirectMissionRunner:
             cumulative_total_ms = 0.0
             cumulative_load_ms = 0.0
             model_attempt_metrics: list[dict[str, Any]] = []
-            linguistic_revision_needed = (
-                linguistic_revision_requested(prompt, route_language)
-                and not structured_identity_slot_total
-            )
             linguistic_revision_started = False
             linguistic_revision_completed = False
             linguistic_revision_source = ""
@@ -2512,10 +2532,6 @@ class GovernedDirectMissionRunner:
             mission_deadline_token = MISSION_DEADLINE.set(mission_deadline)
             mission_cancel_token = MISSION_CANCEL.set(cancellation)
             foreground_token = MISSION_FOREGROUND.set(True)
-            stream_policy = stream_completion_policy(
-                route_task, prompt, workspace_active=bool(active_workspace),
-                max_tokens=max_tokens, direct_fast_lane=direct_fast_lane,
-            )
             # One ordinary host-grounded answer, not workspace work, a private
             # advisory, or a structured delivery. Existing completion semantics stay.
             if (hardware_context and route_task == "normal" and not active_workspace
@@ -2552,21 +2568,6 @@ class GovernedDirectMissionRunner:
                 duration_evidence_missing = unmeasured_estimate_scope(prompt, recent)
                 if duration_evidence_missing:
                     hardware_context += UNKNOWN_ESTIMATE_INSTRUCTION
-            # One standalone arithmetic problem: the existing model proposes
-            # only a bounded plan, the native chain computes the result.
-            from .hybrid_calculation import detect_problem
-            from .semantic_plan import COMPILER_VERSION, semantic_instruction, evaluate_semantic_plan
-            hybrid_problem = detect_problem(
-                prompt, route_language, caller_limit=max_tokens,
-                ordinary_scope=bool(
-                    native_calculation_scope and domain_council is None
-                    and native_report is None and native_chain_candidate is None
-                    and not direct_fast_lane and not self_knowledge_active
-                    and not structured_identity_slot_total and identity_fact_instruction is None
-                    and not linguistic_revision_needed and not compact_estimate
-                    and stream_policy.get("mode") == "disabled"))
-            hybrid_arithmetic_status = "not_requested"
-            hybrid_arithmetic_steps = 0
             stream_policy_token = MISSION_STREAM_POLICY.set(stream_policy)
 
             try:
@@ -2905,6 +2906,8 @@ class GovernedDirectMissionRunner:
                                         f"first_token_ms={first_label}; chars={chars_label}; "
                                         f"model_calls={resource_calls}; "
                                         f"native_phase_samples={native_summary.get('phase_samples', 0)}; "
+                                        f"self_knowledge={str(self_knowledge_active).lower()}; "
+                                        f"hybrid_admitted={str(hybrid_problem is not None).lower()}; "
                                         f"native_advisory_avoided={str(domain_review_status in {'native_phase_evidence_used', 'native_phase_diagnostic_limited_evidence'}).lower()}]"
                                     )
                                 raise RuntimeError(
@@ -3796,6 +3799,7 @@ class GovernedDirectMissionRunner:
                 "native_chain_planned_steps": len(native_chain_plan.steps) if native_chain_plan is not None else 0,
                 "native_chain_local_inputs": bool(native_chain_plan is not None and native_chain_plan.local),
                 "native_chain_preparation_ms": native_chain_preparation_ms,
+                "hybrid_arithmetic_admitted": hybrid_problem is not None,
                 "hybrid_arithmetic_status": hybrid_arithmetic_status,
                 "hybrid_arithmetic_steps": hybrid_arithmetic_steps,
                 "hybrid_arithmetic_intent_verified": False,
