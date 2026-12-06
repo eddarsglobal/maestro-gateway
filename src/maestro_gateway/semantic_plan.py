@@ -15,18 +15,8 @@ COMPILER_VERSION = "source-expression-v1"
 
 def semantic_instruction(problem: Problem, prompt: str) -> str:
     """The model interprets the problem, not arithmetic or final prose."""
-    facts = ", ".join(f"{_LABELS[i]}={value} ({token})" for i, (token, value) in enumerate(problem.quantities))
-    if problem.language == "fr":
-        rule = ("Traduis le problème en UNE expression arithmétique, sans la calculer. "
-                "Utilise chaque quantité source exactement une fois, par sa lettre ou sa valeur. "
-                "Opérations + - * / et parenthèses. Aucun résultat, aucune prose. "
-                "Si impossible, réponds NULL. Exemple: (A+B)*C.")
-    else:
-        rule = ("Translate the problem into ONE arithmetic expression, without evaluating it. "
-                "Use each source quantity exactly once, by its letter or value. "
-                "Operations + - * / and parentheses. No result or prose. "
-                "If impossible, output NULL. Example: (A+B)*C.")
-    return rule + "\nINPUTS: " + facts + "\nPROBLEM DATA: " + json.dumps(prompt, ensure_ascii=False)
+    from .compact_planner_prompt import compact_instruction
+    return compact_instruction(problem.language, problem.quantities, prompt)
 
 
 def completion_status(*, done: Any, reason: Any, early: Any) -> str:

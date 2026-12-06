@@ -2449,6 +2449,7 @@ class GovernedDirectMissionRunner:
             # without asking about the assistant's architecture or capabilities.
             from .hybrid_calculation import select_planning_intent
             from .semantic_plan import COMPILER_VERSION, semantic_instruction, evaluate_semantic_plan
+            from .compact_planner_prompt import PROMPT_REVISION
             linguistic_revision_needed = (
                 linguistic_revision_requested(prompt, route_language)
                 and not structured_identity_slot_total
@@ -3068,6 +3069,8 @@ class GovernedDirectMissionRunner:
                             attempt = model_attempt_metrics[-1]
                             attempt["hybrid_arithmetic_status"] = hybrid_arithmetic_status
                             attempt["hybrid_arithmetic_compiler"] = COMPILER_VERSION
+                            attempt["hybrid_arithmetic_prompt_revision"] = PROMPT_REVISION
+                            attempt["hybrid_arithmetic_instruction_chars"] = len(request.instruction)
                             attempt["hybrid_arithmetic_source_count"] = len(hybrid_problem.quantities)
                             attempt["hybrid_arithmetic_plan_chars"] = len(candidate)
                             attempt["outcome"] = "hybrid_plan_" + hybrid_arithmetic_status
@@ -3804,6 +3807,7 @@ class GovernedDirectMissionRunner:
                 "hybrid_arithmetic_steps": hybrid_arithmetic_steps,
                 "hybrid_arithmetic_intent_verified": False,
                 "hybrid_arithmetic_compiler": COMPILER_VERSION if hybrid_problem is not None else None,
+                "hybrid_arithmetic_prompt_revision": PROMPT_REVISION if hybrid_problem is not None else None,
                 "hybrid_arithmetic_source_count": len(hybrid_problem.quantities) if hybrid_problem is not None else 0,
                 "native_phase_report_scope": "historical_numeric_report_and_conditional_priorities" if native_report is not None else None,
                 "native_advisory_model_pass_avoided": domain_review_status in {
