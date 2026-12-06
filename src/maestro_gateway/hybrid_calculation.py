@@ -13,8 +13,16 @@ _MULT = {"double": 2, "doubles": 2, "doubler": 2, "twice": 2,
          "triple": 3, "triples": 3, "tripler": 3,
          "quadruple": 4, "quadruples": 4, "quadrupler": 4}
 _QUESTION = {
-    "fr": re.compile(r"\bcombien\b[^?]{1,180}\?\s*(?:explique (?:ton|le|tes) calculs?\.?)?\s*$", re.I),
-    "en": re.compile(r"\bhow (?:many|much)\b[^?]{1,180}\?\s*(?:show (?:your|the) (?:work|calculations?)\.?)?\s*$", re.I),
+    # Admit equivalent requests for an arithmetic explanation, not extra tasks.
+    "fr": re.compile(
+        r"\bcombien\b[^?]{1,180}\?\s*(?:(?:explique(?:z)?|d[ée]taille(?:z)?)\s+"
+        r"(?:bri[eè]vement\s+)?(?:ton|ta|tes|le|la|les|votre|vos)\s+"
+        r"(?:calculs?|raisonnement|r[ée]ponse)|justifie(?:z)?\s+(?:ta|la|votre)\s+r[ée]ponse)?"
+        r"\s*\.?\s*\Z", re.I),
+    "en": re.compile(
+        r"\bhow (?:many|much)\b[^?]{1,180}\?\s*(?:(?:show|explain)\s+"
+        r"(?:briefly\s+)?(?:your|the)\s+(?:work|calculations?|reasoning|answer)|"
+        r"justify\s+(?:your|the)\s+answer)?\s*\.?\s*\Z", re.I),
 }
 # Conservative first increment. Unknown quantities, decimals, percentages,
 # external actions and compound deliverables retain ordinary conversation.
