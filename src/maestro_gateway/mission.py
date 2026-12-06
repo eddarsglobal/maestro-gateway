@@ -2554,7 +2554,8 @@ class GovernedDirectMissionRunner:
                     hardware_context += UNKNOWN_ESTIMATE_INSTRUCTION
             # One standalone arithmetic problem: the existing model proposes
             # only a bounded plan, the native chain computes the result.
-            from .hybrid_calculation import detect_problem, planner_instruction, evaluate_plan
+            from .hybrid_calculation import detect_problem
+            from .semantic_plan import COMPILER_VERSION, semantic_instruction, evaluate_semantic_plan
             hybrid_problem = detect_problem(
                 prompt, route_language, caller_limit=max_tokens,
                 ordinary_scope=bool(
@@ -2779,7 +2780,7 @@ class GovernedDirectMissionRunner:
                         # Keep the existing caller ceiling and timeout. Avoid
                         # generic conversational prose and repeated calculations.
                         hardware_context = ""
-                        transcript = planner_instruction(hybrid_problem, prompt)
+                        transcript = semantic_instruction(hybrid_problem, prompt)
                         hybrid_arithmetic_status = "planning"
                     for _round in range(
                     MAX_TOOL_ROUNDS
@@ -3057,16 +3058,26 @@ class GovernedDirectMissionRunner:
                         if hybrid_problem is not None:
                             # Never interpret a planner response as a tool call.
                             # Only complete, naturally stopped output is eligible.
-                            computed, hybrid_arithmetic_status, hybrid_arithmetic_steps = evaluate_plan(
-                                hybrid_problem, candidate,
-                                completed=(metrics.get("done_reason") == "stop"
-                                           and metrics.get("early_completion") is False))
-                            model_attempt_metrics[-1]["hybrid_arithmetic_status"] = hybrid_arithmetic_status
-                            model_attempt_metrics[-1]["outcome"] = "hybrid_plan_" + hybrid_arithmetic_status
+                            computed, hybrid_arithmetic_status, hybrid_arithmetic_steps = evaluate_semantic_plan(
+                                hybrid_problem, candidate, done=raw_metrics.get("done"),
+                                reason=metrics.get("done_reason") or metrics.get("finish_reason"),
+                                early=metrics.get("early_completion"))
+                            attempt = model_attempt_metrics[-1]
+                            attempt["hybrid_arithmetic_status"] = hybrid_arithmetic_status
+                            attempt["hybrid_arithmetic_compiler"] = COMPILER_VERSION
+                            attempt["hybrid_arithmetic_source_count"] = len(hybrid_problem.quantities)
+                            attempt["hybrid_arithmetic_plan_chars"] = len(candidate)
+                            attempt["outcome"] = "hybrid_plan_" + hybrid_arithmetic_status
                             if computed is None:
-                                raise RuntimeError("Plan arithmétique non établi ou non vérifiable; aucun résultat inventé."
-                                                   if route_language == "fr" else
-                                                   "Arithmetic plan unavailable or invalid; no result invented.")
+                                # Fixed reason codes and numeric shape only. Never expose
+                                # rejected model content, private quantities or identifiers.
+                                message = ("Plan arithmétique non établi ou non vérifiable; aucun résultat inventé."
+                                           if route_language == "fr" else
+                                           "Arithmetic plan unavailable or invalid; no result invented.")
+                                raise RuntimeError(message + f" [compiler={COMPILER_VERSION}; "
+                                                   f"reason={hybrid_arithmetic_status}; "
+                                                   f"sources={len(hybrid_problem.quantities)}; "
+                                                   f"plan_chars={len(candidate)}]")
                             quality = evaluate_response(
                                 prompt, computed, prior_output=prior_assistant,
                                 prior_user_prompt=prior_user, capability_snapshot=capability_snapshot,
@@ -3788,6 +3799,8 @@ class GovernedDirectMissionRunner:
                 "hybrid_arithmetic_status": hybrid_arithmetic_status,
                 "hybrid_arithmetic_steps": hybrid_arithmetic_steps,
                 "hybrid_arithmetic_intent_verified": False,
+                "hybrid_arithmetic_compiler": COMPILER_VERSION if hybrid_problem is not None else None,
+                "hybrid_arithmetic_source_count": len(hybrid_problem.quantities) if hybrid_problem is not None else 0,
                 "native_phase_report_scope": "historical_numeric_report_and_conditional_priorities" if native_report is not None else None,
                 "native_advisory_model_pass_avoided": domain_review_status in {
                     "native_phase_evidence_used", "native_phase_diagnostic_limited_evidence"},
